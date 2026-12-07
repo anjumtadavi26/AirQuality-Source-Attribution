@@ -56,3 +56,20 @@ Data: ECMWF ERA5, Copernicus CAMS, OpenAQ, MPCB and MIDC datasets, NASA POWER (v
 
 ## Limitations and Mitigation
 ERA5 is a coarse grid and CAMS SO2 is model-based, so we report **ranked probabilities of MIDC clusters**, not an exact factory. Trajectories are cross-validated with NASA POWER.
+
+## Four-Stage Pipeline Architecture
+
+1. openaq_fetch.py
+2. fetch_atmosphere.py
+3. trajectory.py
+4. app.py
+
+## Setup Instructions
+
+Install dependencies:
+
+pip install -r requirements.txt
+
+Run the application:
+
+streamlit run app.py
