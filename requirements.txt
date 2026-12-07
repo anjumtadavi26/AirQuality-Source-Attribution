@@ -1,0 +1,8 @@
+xarray
+netCDF4
+numpy
+pandas
+requests
+matplotlib
+streamlit
+scipy
