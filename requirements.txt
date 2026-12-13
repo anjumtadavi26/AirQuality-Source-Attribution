@@ -6,3 +6,5 @@ requests
 matplotlib
 streamlit
 scipy
+shapely
+pytest
