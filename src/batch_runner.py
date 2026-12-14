@@ -25,11 +25,15 @@ log = logging.getLogger(__name__)
 
 TrajectoryFn = Callable[[SpikeEvent, int], TrajectoryResult]
 FingerprintFn = Callable[[SpikeEvent, TrajectoryResult], Optional[float]]
-CHEM_WEIGHT = 0.3  # final = (1-w)*geometric + w*chemical, when chemistry is available
+# final = SPATIAL_WEIGHT * spatial + CHEM_WEIGHT * chemical. Without chemistry the spatial score is
+# used as-is (not penalised). The spatial score itself = 0.5 residence + 0.3 ensemble + 0.2 proximity
+# (see geofence.GeofenceEngine). 0.65/0.35 is the agreed split - keep in sync with the playbook.
+SPATIAL_WEIGHT, CHEM_WEIGHT = 0.65, 0.35
+CORROBORATION_WINDOW_H = 3
 
 COLUMNS = ["station_name", "station_id", "spike_time", "pollutant", "spike_value", "baseline_value",
-           "top_zone", "residence_hours", "proximity_km", "ensemble_hit_fraction",
-           "chemical_confidence", "attribution_score", "top3_zones", "status", "error"]
+           "top_zone", "attribution_basis", "residence_hours", "proximity_km", "ensemble_hit_fraction",
+           "chemical_confidence", "attribution_score", "top3_zones", "n_corroborating", "consensus_zone", "status", "error"]
 
 
 def default_trajectory_fn() -> TrajectoryFn:
@@ -91,9 +95,11 @@ def run_batch(stations: Iterable[Station], start: datetime, end: datetime, geofe
                 scores = geofence.score_trajectory(traj)
                 chem = fingerprint_fn(sp, traj) if fingerprint_fn else None
                 top = scores[0]
-                final = top.score if chem is None else (1 - CHEM_WEIGHT) * top.score + CHEM_WEIGHT * chem
+                final = top.score if chem is None else SPATIAL_WEIGHT * top.score + CHEM_WEIGHT * chem
+                hit = top.residence_minutes > 0 or (top.ensemble_hit_fraction or 0) > 0
                 rows.append(_row(
-                    st, sp, top_zone=top.zone_name if (top.residence_minutes > 0 or (top.ensemble_hit_fraction or 0) > 0) else None,
+                    st, sp, top_zone=top.zone_name,
+                    attribution_basis="intersection" if hit else "proximity_only",
                     residence_hours=round(top.residence_minutes / 60, 2), proximity_km=top.proximity_km,
                     ensemble_hit_fraction=top.ensemble_hit_fraction, chemical_confidence=chem,
                     attribution_score=round(final, 4), top3_zones=", ".join(s.zone_name for s in scores[:3])))
@@ -108,6 +114,7 @@ def run_batch(stations: Iterable[Station], start: datetime, end: datetime, geofe
         df = df.sort_values(["_err", "attribution_score"], ascending=[True, False],
                             na_position="last").drop(columns="_err").reset_index(drop=True)
         df.insert(0, "rank", range(1, len(df) + 1))
+    df = add_corroboration(df)
     if out_path:
         out_path = Path(out_path); out_path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -116,6 +123,32 @@ def run_batch(stations: Iterable[Station], start: datetime, end: datetime, geofe
             df.to_csv(out_path.with_suffix(".csv"), index=False)
             log.warning("pyarrow missing; wrote CSV instead")
     return df
+
+
+def add_corroboration(df: pd.DataFrame, window_h: float = CORROBORATION_WINDOW_H) -> pd.DataFrame:
+    """Multi-station cross-check: for each spike, how many OTHER stations spiked within +/-window_h
+    and point to the same top zone; consensus_zone = the most common top zone in that group."""
+    df = df.copy()
+    df["n_corroborating"] = 0
+    df["consensus_zone"] = df["top_zone"]
+    ok = df[(df["status"] == "ok") & df["top_zone"].notna()]
+    for i, r in ok.iterrows():
+        near = ok[(ok["station_id"] != r["station_id"]) &
+                  ((ok["spike_time"] - r["spike_time"]).abs() <= pd.Timedelta(hours=window_h))]
+        df.at[i, "n_corroborating"] = int((near["top_zone"] == r["top_zone"]).sum())
+        if len(near):
+            df.at[i, "consensus_zone"] = pd.concat([near["top_zone"], pd.Series([r["top_zone"]])]).mode().iloc[0]
+    return df
+
+
+def zone_summary(df: pd.DataFrame) -> pd.DataFrame:
+    """Per-zone roll-up of a batch (episodes, mean score, mean residence, corroboration)."""
+    ok = df[(df["status"] == "ok") & df["top_zone"].notna()]
+    return (ok.groupby("top_zone").agg(episodes=("top_zone", "size"),
+            mean_score=("attribution_score", "mean"), mean_residence_h=("residence_hours", "mean"),
+            intersection_share=("attribution_basis", lambda x: (x == "intersection").mean()),
+            mean_corroborating=("n_corroborating", "mean"))
+            .sort_values("mean_score", ascending=False).round(3).reset_index())
 
 
 def main(argv=None) -> pd.DataFrame:
@@ -137,6 +170,10 @@ def main(argv=None) -> pd.DataFrame:
                    demo_trajectory_fn if a.demo else default_trajectory_fn(), a.lookback,
                    offline=a.offline, out_path=a.out)
     print(df.drop(columns=["error"]).to_string(index=False))
+    zs = zone_summary(df)
+    if not zs.empty:
+        print("\nZone summary:\n" + zs.to_string(index=False))
+        zs.to_csv(Path(a.out).with_name("zone_summary.csv"), index=False)
     return df
 
 

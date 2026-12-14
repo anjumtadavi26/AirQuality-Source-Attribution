@@ -117,6 +117,21 @@ class OpenAQClient:
         return s
 
 
+# ------------------------------------------------------------ data quality
+def mask_stuck_values(series: pd.Series, max_repeat: int = 6) -> pd.Series:
+    """NaN-out runs of >= max_repeat identical consecutive readings (flat/stuck/repeating
+    sensor). Such runs would otherwise corrupt the rolling baseline or fake a spike."""
+    if series.empty:
+        return series
+    s = series.sort_index().astype(float)
+    run_id = (s != s.shift()).cumsum()
+    run_len = s.groupby(run_id).transform("size")
+    out = s.mask(run_len >= max_repeat)
+    if out.isna().sum() > s.isna().sum():
+        log.warning("Masked %d stuck readings", int(out.isna().sum() - s.isna().sum()))
+    return out
+
+
 # ----------------------------------------------------------------- detection
 def detect_spikes(series: pd.Series, station: Station, pollutant: str, factor: float = 2.5,
                   window: str = "24h", min_periods: int = 12,
@@ -124,7 +139,9 @@ def detect_spikes(series: pd.Series, station: Station, pollutant: str, factor: f
     """One SpikeEvent per contiguous run of exceedances (the run's peak hour)."""
     if series.empty:
         return []
-    s = series.sort_index().astype(float)
+    s = mask_stuck_values(series).dropna()
+    if s.empty:
+        return []
     baseline = s.rolling(window, min_periods=min_periods, closed="left").mean()
     flag = (s > factor * baseline) & baseline.notna()
     if search_start is not None:  # first 24 h are baseline-only history
@@ -165,13 +182,26 @@ def load_fixture(path: Path = FIXTURE_PATH):
     return list(stations.values()), series
 
 
+MIN_STATIONS = 3  # fewer than this from the API is treated as partial data
+
+
 def list_stations(client: Optional[OpenAQClient] = None, offline: bool = False) -> List[Station]:
-    if not offline:
-        try:
-            return (client or OpenAQClient()).get_stations()
-        except (OpenAQError, requests.RequestException) as e:
-            log.warning("OpenAQ unavailable (%s); using local fixture", e)
-    return load_fixture()[0]
+    """API stations, topped up from the fixture list when OpenAQ returns partial data
+    (empty, fewer than MIN_STATIONS, or a failure). Matching is by case-insensitive name."""
+    fixture = load_fixture()[0]
+    if offline:
+        return fixture
+    try:
+        live = (client or OpenAQClient()).get_stations()
+    except (OpenAQError, requests.RequestException) as e:
+        log.warning("OpenAQ unavailable (%s); using fixture station list", e)
+        return fixture
+    if len(live) < MIN_STATIONS:
+        known = {s.name.lower() for s in live}
+        extra = [s for s in fixture if s.name.lower() not in known]
+        log.warning("OpenAQ returned %d stations; adding %d from fixture", len(live), len(extra))
+        live = live + extra
+    return live
 
 
 def fetch_spikes(station: Station, start: datetime, end: datetime,
@@ -184,7 +214,12 @@ def fetch_spikes(station: Station, start: datetime, end: datetime,
     fixture = None
     for pollutant in SPIKE_PARAMS:
         series = pd.Series(dtype=float)
-        if not offline and pollutant in station.sensors and station.sensors[pollutant]:
+        has_sensor = bool(station.sensors.get(pollutant))
+        if not offline and not has_sensor:  # partial OpenAQ metadata -> local data for this pollutant
+            fixture = fixture or load_fixture()
+            series = fixture[1].get((station.id, pollutant), pd.Series(dtype=float))
+            series = series[(series.index >= start - timedelta(hours=24)) & (series.index <= end)]
+        elif not offline:
             try:
                 series = (client or OpenAQClient()).get_hourly(
                     station.sensors[pollutant], start - timedelta(hours=24), end)

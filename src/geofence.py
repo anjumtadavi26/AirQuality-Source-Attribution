@@ -40,7 +40,7 @@ def haversine_km(lat1, lon1, lat2, lon2) -> float:
 
 
 class GeofenceEngine:
-    # score = W_RES * residence share + W_ENS * ensemble hit share + W_PROX * exp(-d / PROX_SCALE_KM)
+    # spatial score = W_RES * residence share + W_ENS * ensemble hit share + W_PROX * exp(-d / PROX_SCALE_KM)
     W_RES, W_ENS, W_PROX, PROX_SCALE_KM = 0.5, 0.3, 0.2, 15.0
 
     def __init__(self, geojson_path: str | Path, name_field: str = "name"):
@@ -113,8 +113,11 @@ class GeofenceEngine:
             hit = (sum(self.geoms[i].intersects(l) for l in ens_lines) / len(ens_lines)
                    if ens_lines else None)
             res_share = min(1.0, residence[i] / total_min) if total_min else 0.0
-            score = (self.W_RES * res_share + self.W_ENS * (hit if hit is not None else res_share > 0)
-                     + self.W_PROX * math.exp(-hav / self.PROX_SCALE_KM))
+            prox = math.exp(-hav / self.PROX_SCALE_KM)
+            if hit is None:  # no ensemble: drop that term and renormalise the other two weights
+                score = (self.W_RES * res_share + self.W_PROX * prox) / (self.W_RES + self.W_PROX)
+            else:
+                score = self.W_RES * res_share + self.W_ENS * hit + self.W_PROX * prox
             results.append(AttributionScore(
                 zone_name=name, residence_minutes=round(residence[i], 2),
                 proximity_km=round(hav, 3), proximity_euclid_km=round(eucl, 3),

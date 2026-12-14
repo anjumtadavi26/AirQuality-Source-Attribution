@@ -4,7 +4,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Pimpri-Chinchwad/Bhosari"
+    "name": "Pimpri-Chinchwad/Bhosari",
+    "zone_id": "PCMC_BHOSARI",
+    "industrial_type": "mixed engineering, foundry, auto components",
+    "expected_tracer_profile": "high SO2 & NOx, elevated PM2.5/PM10",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
@@ -37,7 +42,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Chakan"
+    "name": "Chakan",
+    "zone_id": "CHAKAN",
+    "industrial_type": "automotive assembly and components",
+    "expected_tracer_profile": "NOx- and CO-heavy, moderate SO2",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
@@ -70,7 +80,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Talegaon"
+    "name": "Talegaon",
+    "zone_id": "TALEGAON",
+    "industrial_type": "automotive and general engineering",
+    "expected_tracer_profile": "NOx- and CO-heavy, moderate SO2",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
@@ -103,7 +118,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Ranjangaon"
+    "name": "Ranjangaon",
+    "zone_id": "RANJANGAON",
+    "industrial_type": "automotive, electronics, FMCG",
+    "expected_tracer_profile": "moderate NOx, low SO2",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
@@ -136,7 +156,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Hadapsar/Mundhwa"
+    "name": "Hadapsar/Mundhwa",
+    "zone_id": "HADAPSAR_MUNDHWA",
+    "industrial_type": "light engineering, food processing, mixed urban",
+    "expected_tracer_profile": "mixed; traffic-confounded",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
@@ -169,7 +194,12 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Hinjawadi/Pirangut"
+    "name": "Hinjawadi/Pirangut",
+    "zone_id": "HINJAWADI_PIRANGUT",
+    "industrial_type": "IT park, light manufacturing",
+    "expected_tracer_profile": "low SO2; traffic/DG-set dominated",
+    "geometry_quality": "APPROXIMATE_RECTANGLE_unsurveyed",
+    "metadata_status": "qualitative_unverified"
    },
    "geometry": {
     "type": "Polygon",
