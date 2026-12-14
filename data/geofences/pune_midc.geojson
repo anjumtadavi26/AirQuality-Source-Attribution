@@ -1,0 +1,203 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Pimpri-Chinchwad/Bhosari"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       73.82,
+       18.62
+      ],
+      [
+       73.9,
+       18.62
+      ],
+      [
+       73.9,
+       18.68
+      ],
+      [
+       73.82,
+       18.68
+      ],
+      [
+       73.82,
+       18.62
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Chakan"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       73.8,
+       18.73
+      ],
+      [
+       73.9,
+       18.73
+      ],
+      [
+       73.9,
+       18.8
+      ],
+      [
+       73.8,
+       18.8
+      ],
+      [
+       73.8,
+       18.73
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Talegaon"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       73.64,
+       18.7
+      ],
+      [
+       73.72,
+       18.7
+      ],
+      [
+       73.72,
+       18.76
+      ],
+      [
+       73.64,
+       18.76
+      ],
+      [
+       73.64,
+       18.7
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Ranjangaon"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       74.2,
+       18.74
+      ],
+      [
+       74.28,
+       18.74
+      ],
+      [
+       74.28,
+       18.8
+      ],
+      [
+       74.2,
+       18.8
+      ],
+      [
+       74.2,
+       18.74
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Hadapsar/Mundhwa"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       73.92,
+       18.49
+      ],
+      [
+       74.02,
+       18.49
+      ],
+      [
+       74.02,
+       18.54
+      ],
+      [
+       73.92,
+       18.54
+      ],
+      [
+       73.92,
+       18.49
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Hinjawadi/Pirangut"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       73.68,
+       18.57
+      ],
+      [
+       73.76,
+       18.57
+      ],
+      [
+       73.76,
+       18.62
+      ],
+      [
+       73.68,
+       18.62
+      ],
+      [
+       73.68,
+       18.57
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}
