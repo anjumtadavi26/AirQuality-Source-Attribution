@@ -22,24 +22,30 @@ def _api_base_for_date(target_date) -> str:
 
 def get_atmosphere_data(
     date_str: str = "2025-11-15",
-    save_path: str = "data/pune_elite_grid.nc",
+    save_path: Optional[str | Path] = "data/pune_elite_grid.nc",
     end_date_str: Optional[str] = None,
     use_cache: bool = True,
+    cache_dir: Path | str = CACHE_DIR,
+    offline: bool = False,
 ):
     """
     Fetches 3x3 ERA5 wind fields (10m & 100m) + Boundary Layer Height
     and Copernicus CAMS chemical tracers (PM2.5, PM10, SO2, NO2, CO) for Pune.
     """
     end_str = end_date_str or date_str
-    cache_file = CACHE_DIR / f"pune_grid_{date_str}_to_{end_str}.nc"
+    cache_file = Path(cache_dir) / f"pune_grid_{date_str}_to_{end_str}.nc"
 
     if use_cache and cache_file.exists():
-        ds = xr.open_dataset(cache_file)
-        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-        ds.to_netcdf(save_path)
+        with xr.open_dataset(cache_file) as cached:
+            ds = cached.load()
+        if save_path is not None:
+            save_p = Path(save_path)
+            save_p.parent.mkdir(parents=True, exist_ok=True)
+            if save_p.resolve() != cache_file.resolve():
+                ds.to_netcdf(save_p)
         pblh_vals = ds["pbl_height"].values
         return {
-            "nc_path": save_path,
+            "nc_path": str(save_path) if save_path is not None else str(cache_file),
             "cache_path": str(cache_file),
             "dataset": ds,
             "latest_tracers": {
@@ -51,6 +57,9 @@ def get_atmosphere_data(
                 "avg_pblh": round(float(np.nanmean(pblh_vals)), 1),
             },
         }
+
+    if offline:
+        raise FileNotFoundError(f"Offline mode enabled and cache file missing: {cache_file}")
 
     lat_pairs = [str(lat) for lat in LATS for _ in LONS]
     lon_pairs = [str(lon) for _ in LATS for lon in LONS]
@@ -119,11 +128,13 @@ def get_atmosphere_data(
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         ds.to_netcdf(cache_file)
 
-    Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-    ds.to_netcdf(save_path)
+    if save_path is not None:
+        save_p = Path(save_path)
+        save_p.parent.mkdir(parents=True, exist_ok=True)
+        ds.to_netcdf(save_p)
 
     return {
-        "nc_path": save_path,
+        "nc_path": str(save_path) if save_path is not None else str(cache_file),
         "cache_path": str(cache_file),
         "dataset": ds,
         "latest_tracers": {
@@ -140,8 +151,10 @@ def get_atmosphere_data(
 def get_atmosphere_for_spike(
     spike_time: datetime,
     lookback_hours: int = 48,
-    save_path: str = "data/pune_elite_grid.nc",
+    save_path: Optional[str | Path] = "data/pune_elite_grid.nc",
     use_cache: bool = True,
+    cache_dir: Path | str = CACHE_DIR,
+    offline: bool = False,
 ):
     """Dynamic lookback wrapper triggered by a spike timestamp T0 -> [T0 - lookback_hours, T0]."""
     end_utc = spike_time.astimezone(timezone.utc) if spike_time.tzinfo else spike_time.replace(tzinfo=timezone.utc)
@@ -151,6 +164,8 @@ def get_atmosphere_for_spike(
         end_date_str=end_utc.strftime("%Y-%m-%d"),
         save_path=save_path,
         use_cache=use_cache,
+        cache_dir=cache_dir,
+        offline=offline,
     )
 
 

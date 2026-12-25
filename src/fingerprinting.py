@@ -98,26 +98,27 @@ def score_chemical_fingerprint(
     _, score, _ = classify_plume(so2=so2, no2=no2, co=co, pm25=pm25, pm10=pm10, rules=rules)
     return max(0.0, min(1.0, float(score)))
 
+
 def fingerprint_from_spike(spike, trajectory=None, rules: Optional[dict] = None) -> Optional[float]:
     """Compute chemical fingerprint score from available tracer fields on a spike or dict."""
     if isinstance(spike, dict):
         so2 = spike.get("so2")
         no2 = spike.get("no2")
         co = spike.get("co")
-        pm25 = spike.get("pm25") if spike.get("pm25") is not None else (
-            spike.get("spike_value") if str(spike.get("pollutant", "")).lower() == "pm25" else None
-        )
-        pm10 = spike.get("pm10") if spike.get("pm10") is not None else (
-            spike.get("spike_value") if str(spike.get("pollutant", "")).lower() == "pm10" else None
-        )
+        pollutant = str(spike.get("pollutant", "")).lower()
+        spike_val = spike.get("spike_value")
+        pm25 = spike.get("pm25") if spike.get("pm25") is not None else (spike_val if pollutant == "pm25" else None)
+        pm10 = spike.get("pm10") if spike.get("pm10") is not None else (spike_val if pollutant == "pm10" else None)
     else:
         so2 = getattr(spike, "so2", None)
         no2 = getattr(spike, "no2", None)
         co = getattr(spike, "co", None)
         pollutant = str(getattr(spike, "pollutant", "")).lower()
         spike_val = getattr(spike, "spike_value", None)
-        pm25 = getattr(spike, "pm25", spike_val if pollutant == "pm25" else None)
-        pm10 = getattr(spike, "pm10", spike_val if pollutant == "pm10" else None)
+        raw_pm25 = getattr(spike, "pm25", None)
+        raw_pm10 = getattr(spike, "pm10", None)
+        pm25 = raw_pm25 if raw_pm25 is not None else (spike_val if pollutant == "pm25" else None)
+        pm10 = raw_pm10 if raw_pm10 is not None else (spike_val if pollutant == "pm10" else None)
 
     if so2 is None and no2 is None and co is None and pm25 is None and pm10 is None:
         return None
@@ -129,7 +130,7 @@ def attach_tracers_from_dataset(spike, ds) -> object:
     if ds is None or "time" not in getattr(ds, "coords", {}):
         return spike
 
-    target_ts = getattr(spike, "peak_time", None)
+    target_ts = spike.get("peak_time") if isinstance(spike, dict) else getattr(spike, "peak_time", None)
     if target_ts is None:
         return spike
 
@@ -137,8 +138,11 @@ def attach_tracers_from_dataset(spike, ds) -> object:
         import numpy as np
         import pandas as pd
 
-        ts_naive = pd.Timestamp(target_ts).tz_convert("UTC").tz_localize(None) if pd.Timestamp(target_ts).tzinfo else pd.Timestamp(target_ts)
+        ts = pd.Timestamp(target_ts)
+        ts_naive = ts.tz_convert("UTC").tz_localize(None) if ts.tzinfo else ts
         time_vals = pd.to_datetime(ds["time"].values)
+        if getattr(time_vals, "tz", None) is not None:
+            time_vals = time_vals.tz_convert("UTC").tz_localize(None)
         idx = int(np.argmin(np.abs(time_vals - ts_naive)))
 
         for var_name, attr_name in [
@@ -152,9 +156,11 @@ def attach_tracers_from_dataset(spike, ds) -> object:
                 arr = ds[var_name].isel(time=idx)
                 val = float(np.nanmean(arr.values))
                 if not np.isnan(val):
-                    setattr(spike, attr_name, val)
+                    if isinstance(spike, dict):
+                        spike[attr_name] = val
+                    else:
+                        setattr(spike, attr_name, val)
     except Exception:
         return spike
 
     return spike
-

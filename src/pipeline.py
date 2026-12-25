@@ -16,6 +16,7 @@ def make_spike_fingerprint_fn(
     lookback_hours: int = 48,
     cache_dir: Path | str = Path("data/cache"),
     use_cache: bool = True,
+    offline: bool = False,
 ):
     """Return a fingerprint_fn(spike, trajectory) -> Optional[float] backed by cached grids."""
     ds_cache: dict[str, Optional[xr.Dataset]] = {}
@@ -29,7 +30,10 @@ def make_spike_fingerprint_fn(
                 res = get_atmosphere_for_spike(
                     spike_time=peak_dt,
                     lookback_hours=lookback_hours,
+                    save_path=None,
                     use_cache=use_cache,
+                    cache_dir=cache_dir,
+                    offline=offline,
                 )
                 ds_cache[day_key] = res.get("dataset")
             except Exception:
