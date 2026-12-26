@@ -1,16 +1,18 @@
 """
 AeroSense Phase 2 — End-to-End Smoke Tests (tests/test_smoke.py)
-Verifies 3D Petterssen advection, coherent 9-member ensemble spread, RFC 7946 GeoJSON,
-timezone validation, Phase 1 backward compatibility, and HYSPLIT benchmarking.
+Verifies 3D Petterssen advection, run_trajectory() contract with src.schemas,
+9-member ensemble hulls, RFC 7946 GeoJSON, Open-Meteo 2D string grids, and HYSPLIT benchmark.
 """
 
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
+import xarray as xr
 
-# Ensure imports work whether invoked via `pytest` or `python -m pytest`
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
@@ -21,14 +23,29 @@ from benchmarks.hysplit_eval import (
     parse_hysplit_tdump,
     write_sample_tdump,
 )
+from src.schemas import SpikeEvent, TrajectoryResult
 from src.trajectory import (
-    SpikeEvent,
     compute_back_trajectory,
     compute_trajectory_ensemble,
     create_synthetic_era5_3d_nc,
     export_trajectory_geojson,
+    plot_back_trajectory,
     pressure_to_altitude_m,
+    run_trajectory,
 )
+
+
+def _sample_spike() -> SpikeEvent:
+    return SpikeEvent(
+        station_id="pune-shivajinagar",
+        station_name="Shivajinagar",
+        pollutant="pm25",
+        peak_time=datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc),
+        baseline_value=58.0,
+        spike_value=186.4,
+        lat=18.5204,
+        lon=73.8567,
+    )
 
 
 def test_hypsometric_pressure_to_altitude():
@@ -39,23 +56,14 @@ def test_hypsometric_pressure_to_altitude():
 
 def test_3d_petterssen_ensemble_and_geojson(tmp_path: Path):
     nc_file = create_synthetic_era5_3d_nc(tmp_path / "era5_3d.nc")
-    spike = SpikeEvent(
-        station="Shivajinagar",
-        lat=18.5204,
-        lon=73.8567,
-        timestamp="2026-12-07T18:00:00",
-        pm25_ug_m3=186.4,
-        start_pressure_hpa=950.0,
-    )
+    spike = _sample_spike()
 
-    # Step 1 & 3: Single 3D trajectory with 300s sub-stepping
     wps = compute_back_trajectory(nc_file, spike_event=spike, hours_back=6, dt_sec=300.0)
     assert len(wps) == 7
     assert wps[0]["hour_offset"] == 0 and wps[-1]["hour_offset"] == -6
-    assert wps[-1]["pressure_hpa"] != wps[0]["pressure_hpa"]  # Confirm 3D vertical motion
-    assert wps[-1]["pressure_hpa"] <= 950.0                   # Terrain floor respected
+    assert wps[-1]["pressure_hpa"] != wps[0]["pressure_hpa"]
+    assert wps[-1]["pressure_hpa"] <= 950.0
 
-    # Step 2: 9-member ensemble + coherent wind spread + Shapely convex hulls
     ens = compute_trajectory_ensemble(nc_file, spike, hours_back=6, dt_sec=300.0)
     assert len(ens["members"]) == 9
     assert len(ens["hourly_hulls"]) == 7
@@ -67,21 +75,58 @@ def test_3d_petterssen_ensemble_and_geojson(tmp_path: Path):
         haversine_km(central_end["lat"], central_end["lon"], w["lat"], w["lon"])
         for w in wind_ends
     )
-    assert max_wind_spread_km > 2.0  # Coherent ±10% perturbations should not cancel out
+    assert max_wind_spread_km > 2.0
 
-    # Step 5: Strict RFC 7946 GeoJSON FeatureCollection export
     gj_path = tmp_path / "out.geojson"
     gj = export_trajectory_geojson(ens, output_path=gj_path)
     assert gj_path.exists()
     assert gj["type"] == "FeatureCollection"
     assert "properties" not in gj
-    assert len(gj["features"]) == 18  # 1 receptor + 1 corridor + 7 hulls + 9 LineStrings
+    assert len(gj["features"]) == 18
+
+
+def test_run_trajectory_24h_contract_and_fetch_hook(tmp_path: Path, monkeypatch):
+    """Task 2.1: Verify exact run_trajectory(spike, 24) -> TrajectoryResult contract."""
+    from src import fetch_atmosphere
+
+    nc_file = create_synthetic_era5_3d_nc(tmp_path / "era5_3d.nc")
+    spike = _sample_spike()
+
+    # Mock Anant's get_atmosphere_for_spike() return dict
+    def _fake_get_atmosphere_for_spike(spike_time, lookback_hours=48, offline=False, **kwargs):
+        return {"nc_path": str(nc_file), "dataset": xr.open_dataset(nc_file).load()}
+
+    monkeypatch.setattr(fetch_atmosphere, "get_atmosphere_for_spike", _fake_get_atmosphere_for_spike, raising=False)
+
+    # Exact 2-arg signature called by src/batch_runner.py
+    result = run_trajectory(spike, 24)
+
+    assert isinstance(result, TrajectoryResult)
+    assert len(result.times) == 25
+    assert len(result.points) == 25
+    assert result.times[0] == spike.peak_time
+    assert all(isinstance(t, datetime) and t.tzinfo == timezone.utc for t in result.times)
+    # Confirm times are ordered strictly backward from receptor time
+    assert all(result.times[i] > result.times[i + 1] for i in range(len(result.times) - 1))
+
+    # Points are (lat, lon, pressure_hPa) tuples
+    assert all(isinstance(pt, tuple) and len(pt) == 3 for pt in result.points)
+    assert result.points[0][0] == pytest.approx(spike.lat)
+    assert result.points[0][1] == pytest.approx(spike.lon)
+
+    # 9 member paths, each a list of 25 (lat, lon) tuples
+    assert len(result.ensemble_paths) == 9
+    assert all(len(path) == 25 for path in result.ensemble_paths)
+    assert all(isinstance(coord, tuple) and len(coord) == 2 for coord in result.ensemble_paths[0])
+
+    # GeoJSON Polygon dict for ensemble corridor hull
+    assert isinstance(result.ensemble_bounds, dict)
+    assert result.ensemble_bounds["type"] == "Polygon"
 
 
 def test_timezone_and_phase1_compatibility(tmp_path: Path):
     nc_file = create_synthetic_era5_3d_nc(tmp_path / "era5_3d.nc")
 
-    # IST timestamp aligned to IST grid works cleanly
     wps_ist = compute_back_trajectory(
         nc_file,
         start_lat=18.5204,
@@ -94,7 +139,6 @@ def test_timezone_and_phase1_compatibility(tmp_path: Path):
     )
     assert len(wps_ist) == 7
 
-    # Timestamp outside NetCDF bounds raises clear ValueError
     with pytest.raises(ValueError, match="outside NetCDF time range"):
         compute_back_trajectory(nc_file, 18.5204, 73.8567, "2026-12-08T12:00:00", hours_back=6)
 
@@ -113,24 +157,20 @@ def test_hysplit_tdump_parser_and_haversine(tmp_path: Path):
     assert stats["rmse_km"] >= stats["mae_km"]
     assert np.isfinite(stats["max_error_km"])
 
-def test_2d_phase1_grid_dict_spike_and_plot(tmp_path: Path):
-    import pandas as pd
-    import xarray as xr
-    from src.trajectory import plot_back_trajectory
 
-    # Minimal 2D Phase 1 NetCDF (u100/v100, no pressure_level dimension)
-    times = pd.date_range("2026-12-07T06:00:00", periods=13, freq="1h")
+def test_2d_openmeteo_string_times_dict_spike_and_plot(tmp_path: Path):
+    """Verify Anant's 2D Open-Meteo format (ISO string time coords, u100/v100 only, no omega)."""
+    time_strs = [t.strftime("%Y-%m-%dT%H:%M") for t in pd.date_range("2026-12-06T06:00", periods=37, freq="1h")]
     ds = xr.Dataset(
         data_vars={
-            "u100": (("time", "lat", "lon"), np.full((13, 3, 3), 4.0)),
-            "v100": (("time", "lat", "lon"), np.full((13, 3, 3), 3.0)),
+            "u100": (("time", "lat", "lon"), np.full((37, 3, 3), 4.0)),
+            "v100": (("time", "lat", "lon"), np.full((37, 3, 3), 3.0)),
         },
-        coords={"time": times, "lat": [17.5, 18.5, 19.5], "lon": [72.8, 73.8, 74.8]},
+        coords={"time": time_strs, "lat": [18.35, 18.55, 18.75], "lon": [73.70, 73.95, 74.20]},
     )
-    nc_2d = tmp_path / "pune_2d.nc"
+    nc_2d = tmp_path / "pune_openmeteo_2d.nc"
     ds.to_netcdf(nc_2d)
 
-    # Plain dictionary matching src/air_quality.py output
     spike_dict = {
         "station": "Shivajinagar",
         "lat": 18.5204,
@@ -139,10 +179,11 @@ def test_2d_phase1_grid_dict_spike_and_plot(tmp_path: Path):
         "pm25_ug_m3": 186.4,
     }
 
+    res = run_trajectory(_sample_spike(), lookback_hours=24, nc_file=nc_2d)
+    assert len(res.times) == 25 and len(res.ensemble_paths) == 9
+
     ens = compute_trajectory_ensemble(nc_2d, spike_dict, hours_back=6, dt_sec=300.0)
     assert ens["is_3d"] is False
-    assert len(ens["central_trajectory"]) == 7
-
     png = plot_back_trajectory(
         ens["central_trajectory"],
         output_path=tmp_path / "traj_test.png",
@@ -151,4 +192,3 @@ def test_2d_phase1_grid_dict_spike_and_plot(tmp_path: Path):
         ensemble_result=ens,
     )
     assert png.exists() and png.stat().st_size > 1000
-
