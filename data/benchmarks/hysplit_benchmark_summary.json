@@ -1,0 +1,532 @@
+{
+  "synthetic_demo_used": false,
+  "lookback_hours": 24,
+  "episodes_evaluated": 4,
+  "overall_mae_km": 74.84200969115857,
+  "overall_median_km": 59.72023846671566,
+  "overall_rmse_km": 93.68146330463546,
+  "max_error_km": 193.85655088064846,
+  "horizon_summary_km": {
+    "t_6h": {
+      "mean_km": 43.6,
+      "median_km": 38.93
+    },
+    "t_12h": {
+      "mean_km": 73.43,
+      "median_km": 76.38
+    },
+    "t_24h": {
+      "mean_km": 121.7,
+      "median_km": 126.61
+    }
+  },
+  "mean_corridor_containment_pct": 48.9,
+  "episodes": [
+    {
+      "episode_id": "ep01_shivajinagar",
+      "station": "Shivajinagar",
+      "regime": "Winter ENE",
+      "timestamp": "2025-12-10T18:00:00+00:00",
+      "mae_km": 21.725761182058907,
+      "median_km": 18.62183358579008,
+      "rmse_km": 24.51486622526583,
+      "max_error_km": 40.45418431287442,
+      "horizon_errors_km": {
+        "t_6h_km": 20.88,
+        "t_12h_km": 9.96,
+        "t_24h_km": 39.7
+      },
+      "ensemble_containment": {
+        "corridor_containment_pct": 83.3,
+        "hourly_hull_containment_pct": 0.0,
+        "corridor_hits": 20,
+        "hourly_hull_hits": 0,
+        "evaluated_hours": 24,
+        "within_ensemble_spread": false
+      },
+      "hourly_errors": [
+        {
+          "hour_offset": 0,
+          "error_km": 0.054578418019529264
+        },
+        {
+          "hour_offset": -1,
+          "error_km": 9.27545896462712
+        },
+        {
+          "hour_offset": -2,
+          "error_km": 16.36588353715803
+        },
+        {
+          "hour_offset": -3,
+          "error_km": 21.045522656794752
+        },
+        {
+          "hour_offset": -4,
+          "error_km": 25.037262035661236
+        },
+        {
+          "hour_offset": -5,
+          "error_km": 26.48776521789614
+        },
+        {
+          "hour_offset": -6,
+          "error_km": 20.877783634422123
+        },
+        {
+          "hour_offset": -7,
+          "error_km": 15.66389922031943
+        },
+        {
+          "hour_offset": -8,
+          "error_km": 13.126007913643276
+        },
+        {
+          "hour_offset": -9,
+          "error_km": 11.27282091836719
+        },
+        {
+          "hour_offset": -10,
+          "error_km": 9.907955401328923
+        },
+        {
+          "hour_offset": -11,
+          "error_km": 9.74433733900536
+        },
+        {
+          "hour_offset": -12,
+          "error_km": 9.964336023653074
+        },
+        {
+          "hour_offset": -13,
+          "error_km": 9.86513339119537
+        },
+        {
+          "hour_offset": -14,
+          "error_km": 10.20834386114464
+        },
+        {
+          "hour_offset": -15,
+          "error_km": 11.955633595344269
+        },
+        {
+          "hour_offset": -16,
+          "error_km": 16.315962570133948
+        },
+        {
+          "hour_offset": -17,
+          "error_km": 22.420162034626923
+        },
+        {
+          "hour_offset": -18,
+          "error_km": 28.721420900514875
+        },
+        {
+          "hour_offset": -19,
+          "error_km": 34.43915340540797
+        },
+        {
+          "hour_offset": -20,
+          "error_km": 38.35629924765483
+        },
+        {
+          "hour_offset": -21,
+          "error_km": 40.14019099226412
+        },
+        {
+          "hour_offset": -22,
+          "error_km": 40.45418431287442
+        },
+        {
+          "hour_offset": -23,
+          "error_km": 40.07365016157445
+        },
+        {
+          "hour_offset": -24,
+          "error_km": 39.69910103380134
+        }
+      ]
+    },
+    {
+      "episode_id": "ep02_bhosari",
+      "station": "Bhosari MIDC",
+      "regime": "Pre-Monsoon WNW",
+      "timestamp": "2026-04-15T12:00:00+00:00",
+      "mae_km": 60.16294766943134,
+      "median_km": 65.87407612073804,
+      "rmse_km": 65.85527160343482,
+      "max_error_km": 97.95666595639489,
+      "horizon_errors_km": {
+        "t_6h_km": 34.6,
+        "t_12h_km": 61.39,
+        "t_24h_km": 75.82
+      },
+      "ensemble_containment": {
+        "corridor_containment_pct": 45.8,
+        "hourly_hull_containment_pct": 0.0,
+        "corridor_hits": 11,
+        "hourly_hull_hits": 0,
+        "evaluated_hours": 24,
+        "within_ensemble_spread": false
+      },
+      "hourly_errors": [
+        {
+          "hour_offset": 0,
+          "error_km": 0.030637777917196313
+        },
+        {
+          "hour_offset": -1,
+          "error_km": 18.325026560791223
+        },
+        {
+          "hour_offset": -2,
+          "error_km": 21.925319659084696
+        },
+        {
+          "hour_offset": -3,
+          "error_km": 21.4560858169303
+        },
+        {
+          "hour_offset": -4,
+          "error_km": 24.968837897668287
+        },
+        {
+          "hour_offset": -5,
+          "error_km": 30.724380155355632
+        },
+        {
+          "hour_offset": -6,
+          "error_km": 34.602595371880064
+        },
+        {
+          "hour_offset": -7,
+          "error_km": 36.53843380224241
+        },
+        {
+          "hour_offset": -8,
+          "error_km": 38.21828531667649
+        },
+        {
+          "hour_offset": -9,
+          "error_km": 41.00848598472404
+        },
+        {
+          "hour_offset": -10,
+          "error_km": 46.05419477679821
+        },
+        {
+          "hour_offset": -11,
+          "error_km": 53.170209883734756
+        },
+        {
+          "hour_offset": -12,
+          "error_km": 61.39122171312751
+        },
+        {
+          "hour_offset": -13,
+          "error_km": 70.35693052834856
+        },
+        {
+          "hour_offset": -14,
+          "error_km": 79.31587715861691
+        },
+        {
+          "hour_offset": -15,
+          "error_km": 87.95391472189397
+        },
+        {
+          "hour_offset": -16,
+          "error_km": 94.67716578173152
+        },
+        {
+          "hour_offset": -17,
+          "error_km": 97.95666595639489
+        },
+        {
+          "hour_offset": -18,
+          "error_km": 95.877888276202
+        },
+        {
+          "hour_offset": -19,
+          "error_km": 91.396639391136
+        },
+        {
+          "hour_offset": -20,
+          "error_km": 87.05329325588106
+        },
+        {
+          "hour_offset": -21,
+          "error_km": 81.37639257721891
+        },
+        {
+          "hour_offset": -22,
+          "error_km": 77.26785290813388
+        },
+        {
+          "hour_offset": -23,
+          "error_km": 76.47875955726593
+        },
+        {
+          "hour_offset": -24,
+          "error_km": 75.81628701451497
+        }
+      ]
+    },
+    {
+      "episode_id": "ep03_lohegaon",
+      "station": "Lohegaon",
+      "regime": "Monsoon SW",
+      "timestamp": "2026-07-20T12:00:00+00:00",
+      "mae_km": 97.1407761050694,
+      "median_km": 96.28199894677311,
+      "rmse_km": 114.41924054122651,
+      "max_error_km": 193.85655088064846,
+      "horizon_errors_km": {
+        "t_6h_km": 43.26,
+        "t_12h_km": 91.38,
+        "t_24h_km": 193.86
+      },
+      "ensemble_containment": {
+        "corridor_containment_pct": 58.3,
+        "hourly_hull_containment_pct": 0.0,
+        "corridor_hits": 14,
+        "hourly_hull_hits": 0,
+        "evaluated_hours": 24,
+        "within_ensemble_spread": false
+      },
+      "hourly_errors": [
+        {
+          "hour_offset": 0,
+          "error_km": 0.03351764195429421
+        },
+        {
+          "hour_offset": -1,
+          "error_km": 3.5043822561676365
+        },
+        {
+          "hour_offset": -2,
+          "error_km": 8.87296924424882
+        },
+        {
+          "hour_offset": -3,
+          "error_km": 17.075309938411817
+        },
+        {
+          "hour_offset": -4,
+          "error_km": 23.784182486946346
+        },
+        {
+          "hour_offset": -5,
+          "error_km": 35.02045547729201
+        },
+        {
+          "hour_offset": -6,
+          "error_km": 43.25500998725121
+        },
+        {
+          "hour_offset": -7,
+          "error_km": 47.03196654099038
+        },
+        {
+          "hour_offset": -8,
+          "error_km": 50.156046917231095
+        },
+        {
+          "hour_offset": -9,
+          "error_km": 58.04925522030381
+        },
+        {
+          "hour_offset": -10,
+          "error_km": 69.34600914945952
+        },
+        {
+          "hour_offset": -11,
+          "error_km": 80.31471374915654
+        },
+        {
+          "hour_offset": -12,
+          "error_km": 91.38175108102098
+        },
+        {
+          "hour_offset": -13,
+          "error_km": 101.18224681252524
+        },
+        {
+          "hour_offset": -14,
+          "error_km": 110.23482335315768
+        },
+        {
+          "hour_offset": -15,
+          "error_km": 118.08678750542
+        },
+        {
+          "hour_offset": -16,
+          "error_km": 125.25067195029362
+        },
+        {
+          "hour_offset": -17,
+          "error_km": 134.440290046886
+        },
+        {
+          "hour_offset": -18,
+          "error_km": 146.09906850454072
+        },
+        {
+          "hour_offset": -19,
+          "error_km": 158.9886165505006
+        },
+        {
+          "hour_offset": -20,
+          "error_km": 169.34592346040617
+        },
+        {
+          "hour_offset": -21,
+          "error_km": 176.35014553824792
+        },
+        {
+          "hour_offset": -22,
+          "error_km": 182.12123050163024
+        },
+        {
+          "hour_offset": -23,
+          "error_km": 187.63021936892937
+        },
+        {
+          "hour_offset": -24,
+          "error_km": 193.85655088064846
+        }
+      ]
+    },
+    {
+      "episode_id": "ep04_hadapsar",
+      "station": "Hadapsar",
+      "regime": "Post-Monsoon Loop",
+      "timestamp": "2026-10-25T18:00:00+00:00",
+      "mae_km": 120.33855380807456,
+      "median_km": 133.56142632180558,
+      "rmse_km": 130.6721400970962,
+      "max_error_km": 177.41268739580298,
+      "horizon_errors_km": {
+        "t_6h_km": 75.66,
+        "t_12h_km": 130.99,
+        "t_24h_km": 177.41
+      },
+      "ensemble_containment": {
+        "corridor_containment_pct": 8.3,
+        "hourly_hull_containment_pct": 0.0,
+        "corridor_hits": 2,
+        "hourly_hull_hits": 0,
+        "evaluated_hours": 24,
+        "within_ensemble_spread": false
+      },
+      "hourly_errors": [
+        {
+          "hour_offset": 0,
+          "error_km": 0.011119492664214692
+        },
+        {
+          "hour_offset": -1,
+          "error_km": 9.688712286583913
+        },
+        {
+          "hour_offset": -2,
+          "error_km": 23.6530082079385
+        },
+        {
+          "hour_offset": -3,
+          "error_km": 40.607704304912545
+        },
+        {
+          "hour_offset": -4,
+          "error_km": 56.17925843294487
+        },
+        {
+          "hour_offset": -5,
+          "error_km": 67.44442033118081
+        },
+        {
+          "hour_offset": -6,
+          "error_km": 75.66313460819339
+        },
+        {
+          "hour_offset": -7,
+          "error_km": 85.61538028061774
+        },
+        {
+          "hour_offset": -8,
+          "error_km": 97.08000520903295
+        },
+        {
+          "hour_offset": -9,
+          "error_km": 109.344341047251
+        },
+        {
+          "hour_offset": -10,
+          "error_km": 119.5858538383314
+        },
+        {
+          "hour_offset": -11,
+          "error_km": 125.91130360323388
+        },
+        {
+          "hour_offset": -12,
+          "error_km": 130.99288302325095
+        },
+        {
+          "hour_offset": -13,
+          "error_km": 136.1299696203602
+        },
+        {
+          "hour_offset": -14,
+          "error_km": 141.59704674003783
+        },
+        {
+          "hour_offset": -15,
+          "error_km": 146.67277589711887
+        },
+        {
+          "hour_offset": -16,
+          "error_km": 152.12656731928308
+        },
+        {
+          "hour_offset": -17,
+          "error_km": 159.1190912004808
+        },
+        {
+          "hour_offset": -18,
+          "error_km": 167.15359469887395
+        },
+        {
+          "hour_offset": -19,
+          "error_km": 173.45251575411586
+        },
+        {
+          "hour_offset": -20,
+          "error_km": 177.05303775011504
+        },
+        {
+          "hour_offset": -21,
+          "error_km": 175.06676641963358
+        },
+        {
+          "hour_offset": -22,
+          "error_km": 170.25229190991234
+        },
+        {
+          "hour_offset": -23,
+          "error_km": 170.32294151458345
+        },
+        {
+          "hour_offset": -24,
+          "error_km": 177.41268739580298
+        }
+      ]
+    }
+  ],
+  "artifacts": {
+    "csv_table": "data\\benchmarks\\hysplit_summary_table.csv",
+    "markdown_table": "data\\benchmarks\\hysplit_summary_table.md",
+    "hero_figure": "data\\benchmarks\\hysplit_comparison_hero.png",
+    "grid_figure": "data\\benchmarks\\hysplit_comparison_grid.png"
+  }
+}

@@ -1,8 +1,9 @@
 """
 AeroSense Phase 2/3 — NOAA HYSPLIT Scientific Benchmark (benchmarks/hysplit_eval.py)
 
-Evaluates AeroSense's 3D Petterssen backward trajectories and 9-member uncertainty
-ensembles against reference NOAA HYSPLIT ASCII `tdump` files across 3–6 Pune episodes:
+Evaluates AeroSense's Petterssen backward trajectories and 9-member uncertainty
+ensembles against reference NOAA HYSPLIT ASCII `tdump` files across 4 seasonal Pune episodes:
+  - Auto-fetches and caches regional Open-Meteo ERA5 100 m wind grids (UTC/GMT)
   - Mean & median horizontal Haversine separation error (km) at t = -6h, -12h, -24h
   - Overall & per-episode centerline MAE and RMSE (km)
   - Shapely containment check: whether the HYSPLIT path falls inside the 9-member ensemble spread
@@ -14,7 +15,8 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import requests
+import xarray as xr
 from shapely.geometry import Point, shape
 
 # Allow running directly via `python benchmarks/hysplit_eval.py`
@@ -31,57 +35,45 @@ if _REPO_ROOT not in sys.path:
 
 R_EARTH_KM = 6371.0
 HORIZON_HOURS = (-6, -12, -24)
+OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
-# 6 Pune episodes covering distinct stations/regimes (update timestamps & optional nc_file
-# for real multi-season NOAA READY tdump exports placed in data/benchmarks/)
+# 4 seasonal Pune benchmark episodes matching the real NOAA READY GFS 0.25° tdump files
 DEFAULT_PUNE_EPISODES = [
     {
         "episode_id": "ep01_shivajinagar",
         "station": "Shivajinagar",
-        "regime": "Winter NE/E",
+        "regime": "Winter ENE",
         "lat": 18.5204,
         "lon": 73.8567,
-        "timestamp": "2026-12-07T18:00:00+00:00",
+        "timestamp": "2025-12-10T18:00:00+00:00",
+        "start_pressure_hpa": 931.0,
     },
     {
-        "episode_id": "ep02_katraj",
-        "station": "Katraj",
-        "regime": "Winter Inversion",
-        "lat": 18.4575,
-        "lon": 73.8677,
-        "timestamp": "2026-12-07T18:00:00+00:00",
-    },
-    {
-        "episode_id": "ep03_hadapsar",
-        "station": "Hadapsar",
-        "regime": "Post-Monsoon E",
-        "lat": 18.5089,
-        "lon": 73.9260,
-        "timestamp": "2026-12-07T18:00:00+00:00",
-    },
-    {
-        "episode_id": "ep04_bhosari",
+        "episode_id": "ep02_bhosari",
         "station": "Bhosari MIDC",
-        "regime": "Pre-Monsoon NW",
+        "regime": "Pre-Monsoon WNW",
         "lat": 18.6298,
         "lon": 73.8478,
-        "timestamp": "2026-12-07T18:00:00+00:00",
+        "timestamp": "2026-04-15T12:00:00+00:00",
+        "start_pressure_hpa": 923.3,
     },
     {
-        "episode_id": "ep05_pimpri",
-        "station": "Pimpri-Chinchwad",
-        "regime": "Pre-Monsoon W",
-        "lat": 18.6298,
-        "lon": 73.7997,
-        "timestamp": "2026-12-07T18:00:00+00:00",
-    },
-    {
-        "episode_id": "ep06_lohegaon",
+        "episode_id": "ep03_lohegaon",
         "station": "Lohegaon",
         "regime": "Monsoon SW",
         "lat": 18.5821,
         "lon": 73.9197,
-        "timestamp": "2026-12-07T18:00:00+00:00",
+        "timestamp": "2026-07-20T12:00:00+00:00",
+        "start_pressure_hpa": 924.5,
+    },
+    {
+        "episode_id": "ep04_hadapsar",
+        "station": "Hadapsar",
+        "regime": "Post-Monsoon Loop",
+        "lat": 18.5089,
+        "lon": 73.9260,
+        "timestamp": "2026-10-25T18:00:00+00:00",
+        "start_pressure_hpa": 930.2,
     },
 ]
 
@@ -187,6 +179,106 @@ def parse_hysplit_tdump(tdump_path: str | Path) -> pd.DataFrame:
             raise ValueError(f"Failed to parse tdump record line: {raw!r}") from exc
 
     return pd.DataFrame(records)
+
+
+def fetch_regional_era5_grid(
+    hysplit_df: pd.DataFrame,
+    episode_id: str,
+    timestamp: str,
+    hours_back: int = 24,
+    *,
+    grid_dir: str | Path = "data/benchmarks/grids",
+    grid_n: int = 5,
+    pad_deg: float = 1.0,
+    force_refresh: bool = False,
+) -> tuple[Path, bool]:
+    """
+    Fetch and cache a regional (grid_n x grid_n) hourly 100 m ERA5 wind grid from
+    Open-Meteo's Historical Archive API spanning the episode's full 24h bounding box.
+
+    Returns (nc_path, downloaded_from_network).
+    """
+    out_dir = Path(grid_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = out_dir / f"era5_{episode_id}.nc"
+
+    if cache_file.exists() and not force_refresh:
+        return cache_file, False
+
+    lat_min = max(-89.5, round(float(hysplit_df["lat"].min()) - pad_deg, 2))
+    lat_max = min(89.5, round(float(hysplit_df["lat"].max()) + pad_deg, 2))
+    lon_min = max(-179.5, round(float(hysplit_df["lon"].min()) - pad_deg, 2))
+    lon_max = min(179.5, round(float(hysplit_df["lon"].max()) + pad_deg, 2))
+
+    lats = np.round(np.linspace(lat_min, lat_max, grid_n), 4)
+    lons = np.round(np.linspace(lon_min, lon_max, grid_n), 4)
+
+    lat_list = [f"{la:.4f}" for la in lats for _ in lons]
+    lon_list = [f"{lo:.4f}" for _ in lats for lo in lons]
+
+    end_utc = pd.Timestamp(timestamp)
+    if end_utc.tzinfo is not None:
+        end_utc = end_utc.tz_convert("UTC")
+    start_utc = end_utc - pd.Timedelta(hours=hours_back)
+
+    params = {
+        "latitude": ",".join(lat_list),
+        "longitude": ",".join(lon_list),
+        "start_date": start_utc.strftime("%Y-%m-%d"),
+        "end_date": end_utc.strftime("%Y-%m-%d"),
+        "hourly": "wind_speed_100m,wind_direction_100m",
+        "wind_speed_unit": "ms",
+        "timezone": "GMT",
+    }
+
+    print(
+        f"[FETCH] {episode_id}: {grid_n}x{grid_n} ERA5 100m grid "
+        f"[{lat_min:.2f}–{lat_max:.2f}°N, {lon_min:.2f}–{lon_max:.2f}°E] "
+        f"({params['start_date']} to {params['end_date']} UTC)..."
+    )
+    resp = requests.get(OPEN_METEO_ARCHIVE_URL, params=params, timeout=60)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if isinstance(payload, dict):
+        if payload.get("error"):
+            raise RuntimeError(f"Open-Meteo API error for {episode_id}: {payload.get('reason')}")
+        payload = [payload]
+
+    expected = grid_n * grid_n
+    if len(payload) != expected:
+        raise RuntimeError(f"Expected {expected} grid cells from Open-Meteo, got {len(payload)}.")
+
+    times = pd.to_datetime(payload[0]["hourly"]["time"]).to_numpy(dtype="datetime64[ns]")
+    n_t = len(times)
+    u100 = np.zeros((n_t, grid_n, grid_n), dtype=np.float64)
+    v100 = np.zeros((n_t, grid_n, grid_n), dtype=np.float64)
+
+    for idx, cell in enumerate(payload):
+        i, j = divmod(idx, grid_n)
+        h = cell["hourly"]
+        spd = pd.Series(h["wind_speed_100m"], dtype=float).interpolate().bfill().ffill().to_numpy()
+        wdir_rad = np.deg2rad(
+            pd.Series(h["wind_direction_100m"], dtype=float).interpolate().bfill().ffill().to_numpy()
+        )
+        # Convert meteorological wind direction (coming FROM) into Cartesian (u, v) vectors
+        u100[:, i, j] = -spd * np.sin(wdir_rad)
+        v100[:, i, j] = -spd * np.cos(wdir_rad)
+
+    ds = xr.Dataset(
+        data_vars={
+            "u100": (("time", "lat", "lon"), u100, {"units": "m s-1", "long_name": "ERA5 100m U-wind"}),
+            "v100": (("time", "lat", "lon"), v100, {"units": "m s-1", "long_name": "ERA5 100m V-wind"}),
+        },
+        coords={"time": times, "lat": lats, "lon": lons},
+        attrs={
+            "source": "Open-Meteo Historical Archive (ERA5 100m)",
+            "episode_id": episode_id,
+            "timezone": "UTC",
+        },
+    )
+    ds.to_netcdf(cache_file)
+    return cache_file, True
 
 
 def _check_ensemble_containment(
@@ -299,8 +391,7 @@ def write_sample_tdump(
     drift_deg_per_hour: float = 0.004,
 ) -> Path:
     """
-    Generate a standards-compliant HYSPLIT ASCII tdump file (for pipeline verification
-    only—replace with real NOAA READY exports for final report numbers).
+    Generate a standards-compliant HYSPLIT ASCII tdump file (used by tests/test_smoke.py).
     """
     out = Path(tdump_path)
     os.makedirs(out.parent if str(out.parent) else ".", exist_ok=True)
@@ -345,7 +436,7 @@ def _draw_comparison_axes(
     show_legend: bool = True,
     show_metrics_box: bool = True,
 ) -> None:
-    """Draw AeroSense centerline, 9-member ensemble spread, and NOAA HYSPLIT path on an Axes."""
+    """Draw AeroSense centerline, 9-member ensemble spread, and NOAA HYSPLIT path with clean layout."""
     env = ensemble_result["corridor_envelope"]
     if env["type"] == "Polygon":
         poly_xy = env["coordinates"][0]
@@ -378,7 +469,7 @@ def _draw_comparison_axes(
     central = ensemble_result["central_trajectory"]
     m_lons = [w["lon"] for w in central]
     m_lats = [w["lat"] for w in central]
-    ax.plot(m_lons, m_lats, color="#1d4ed8", linewidth=2.4, label="AeroSense 3D Petterssen", zorder=4)
+    ax.plot(m_lons, m_lats, color="#1d4ed8", linewidth=2.4, label="AeroSense Petterssen (ERA5)", zorder=4)
 
     ref = hysplit_df[hysplit_df["traj_num"] == 1].sort_values("age_hr", ascending=False)
     h_lons = ref["lon"].to_numpy()
@@ -389,11 +480,20 @@ def _draw_comparison_axes(
         color="#dc2626",
         linewidth=2.2,
         linestyle="--",
-        label="NOAA HYSPLIT Reference",
+        label="NOAA HYSPLIT (GFS 0.25°)",
         zorder=5,
     )
 
-    ax.scatter(m_lons[0], m_lats[0], s=140, marker="*", color="#111827", edgecolor="white", zorder=6, label="Receptor (t=0h)")
+    ax.scatter(
+        m_lons[0],
+        m_lats[0],
+        s=150,
+        marker="*",
+        color="#111827",
+        edgecolor="white",
+        zorder=6,
+        label="Receptor (t=0h)",
+    )
     for h_mark in HORIZON_HOURS:
         m_pt = next((w for w in central if w["hour_offset"] == h_mark), None)
         h_row = ref[ref["hour_offset"] == h_mark]
@@ -404,19 +504,27 @@ def _draw_comparison_axes(
                 xy=(m_pt["lon"], m_pt["lat"]),
                 xytext=(5, 4),
                 textcoords="offset points",
-                fontsize=7.5,
+                fontsize=7.6,
                 color="#1e3a8a",
                 fontweight="bold",
                 zorder=7,
             )
         if not h_row.empty:
-            ax.scatter(float(h_row.iloc[0]["lon"]), float(h_row.iloc[0]["lat"]), s=38, marker="s", color="#dc2626", edgecolor="white", zorder=6)
+            ax.scatter(
+                float(h_row.iloc[0]["lon"]),
+                float(h_row.iloc[0]["lat"]),
+                s=38,
+                marker="s",
+                color="#dc2626",
+                edgecolor="white",
+                zorder=6,
+            )
 
     mean_lat = float(np.mean(np.concatenate([m_lats, h_lats])))
     ax.set_aspect(1.0 / np.cos(np.deg2rad(mean_lat)))
     ax.margins(0.14)
-    ax.set_xlabel("Longitude (°E)", fontsize=8.5)
-    ax.set_ylabel("Latitude (°N)", fontsize=8.5)
+    ax.set_xlabel("Longitude (°E)", fontsize=8.8)
+    ax.set_ylabel("Latitude (°N)", fontsize=8.8)
     ax.grid(True, linestyle="--", alpha=0.4)
 
     if show_metrics_box:
@@ -427,7 +535,7 @@ def _draw_comparison_axes(
             f"In Corridor: {cont['corridor_containment_pct']}%\n"
             f"Err -6h / -12h / -24h: {hz['t_6h_km']} / {hz['t_12h_km']} / {hz['t_24h_km']} km"
         )
-        ax.set_title(f"{station} ({regime})\n{subtitle}", fontsize=8.6, fontweight="bold", pad=8)
+        ax.set_title(f"{station} ({regime})\n{subtitle}", fontsize=8.8, fontweight="bold", pad=8)
     else:
         ax.set_title(f"{station} ({regime})", fontsize=10, fontweight="bold")
 
@@ -436,7 +544,7 @@ def _draw_comparison_axes(
             loc="upper center",
             bbox_to_anchor=(0.5, -0.14),
             ncol=2,
-            fontsize=8.0,
+            fontsize=8.2,
             framealpha=0.95,
         )
 
@@ -459,7 +567,7 @@ def export_comparison_figures(
 
     # 1. Single-episode hero figure for slides
     first = episode_bundles[0]
-    fig, ax = plt.subplots(figsize=(8.5, 7.6), dpi=180)
+    fig, ax = plt.subplots(figsize=(8.6, 7.6), dpi=180)
     _draw_comparison_axes(
         ax,
         first["station"],
@@ -471,17 +579,17 @@ def export_comparison_figures(
         show_metrics_box=True,
     )
     fig.suptitle(f"AeroSense vs. NOAA HYSPLIT 24h Back-Trajectory Comparison{suffix}", fontsize=11.5, fontweight="bold")
-    fig.tight_layout(rect=[0, 0.08, 1, 0.93])
+    fig.tight_layout(rect=[0, 0.08, 1, 0.94])
     hero_path = out_folder / "hysplit_comparison_hero.png"
     fig.savefig(hero_path, dpi=180)
     plt.close(fig)
     saved["hero_figure"] = str(hero_path)
 
-    # 2. Multi-episode grid with one shared bottom legend
+    # 2. Multi-episode grid (clean 2x2 for 4 episodes) with one shared bottom legend
     n = len(episode_bundles)
-    ncols = min(3, n)
+    ncols = 2 if n == 4 else min(3, n)
     nrows = int(np.ceil(n / ncols))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(6.0 * ncols, 5.4 * nrows), dpi=150, squeeze=False)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6.4 * ncols, 5.4 * nrows), dpi=160, squeeze=False)
     for idx, bundle in enumerate(episode_bundles):
         r, c = divmod(idx, ncols)
         _draw_comparison_axes(
@@ -499,11 +607,11 @@ def export_comparison_figures(
         axes[r][c].axis("off")
 
     handles, labels = axes[0][0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=5, fontsize=9.0, framealpha=0.95)
-    fig.suptitle(f"AeroSense vs. NOAA HYSPLIT — Multi-Episode Pune Benchmark{suffix}", fontsize=13, fontweight="bold")
-    fig.tight_layout(rect=[0, 0.05, 1, 0.94])
+    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=9.0, framealpha=0.95)
+    fig.suptitle(f"AeroSense vs. NOAA HYSPLIT — Multi-Season Pune Benchmark{suffix}", fontsize=13, fontweight="bold")
+    fig.tight_layout(rect=[0, 0.07, 1, 0.94])
     grid_path = out_folder / "hysplit_comparison_grid.png"
-    fig.savefig(grid_path, dpi=150)
+    fig.savefig(grid_path, dpi=160)
     plt.close(fig)
     saved["grid_figure"] = str(grid_path)
 
@@ -527,6 +635,7 @@ def export_summary_tables(
                 "Episode": ep["episode_id"],
                 "Station": ep["station"],
                 "Regime": ep.get("regime", ""),
+                "Timestamp_UTC": ep.get("timestamp", ""),
                 "Err_-6h_km": hz["t_6h_km"],
                 "Err_-12h_km": hz["t_12h_km"],
                 "Err_-24h_km": hz["t_24h_km"],
@@ -542,10 +651,10 @@ def export_summary_tables(
     csv_path = out_folder / "hysplit_summary_table.csv"
     df.to_csv(csv_path, index=False)
 
-    # Build clean Markdown table (no external tabulate dependency required)
     headers = [
         "Station",
         "Regime",
+        "Date (UTC)",
         "-6h Err (km)",
         "-12h Err (km)",
         "-24h Err (km)",
@@ -558,9 +667,11 @@ def export_summary_tables(
         "| " + " | ".join(["---"] * len(headers)) + " |",
     ]
     for r in rows:
+        date_short = str(r["Timestamp_UTC"])[:16].replace("T", " ")
         md_lines.append(
-            f"| {r['Station']} | {r['Regime']} | {r['Err_-6h_km']} | {r['Err_-12h_km']} | "
-            f"{r['Err_-24h_km']} | {r['RMSE_km']:.2f} | {r['In_Corridor_pct']}% | {r['In_Hourly_Hull_pct']}% |"
+            f"| {r['Station']} | {r['Regime']} | {date_short} | {r['Err_-6h_km']} | "
+            f"{r['Err_-12h_km']} | {r['Err_-24h_km']} | {r['RMSE_km']:.2f} | "
+            f"{r['In_Corridor_pct']}% | {r['In_Hourly_Hull_pct']}% |"
         )
 
     agg = summary["horizon_summary_km"]
@@ -593,13 +704,14 @@ def run_benchmark_suite(
     episodes: list[dict[str, Any]] | None = None,
     hours_back: int = 24,
     nc_timezone: str = "UTC",
+    fetch_regional_era5: bool = True,
     generate_demo_tdumps_if_missing: bool = False,
     export_outputs: bool = True,
 ) -> dict[str, Any]:
     """
-    Run AeroSense 3D + 9-member ensemble vs NOAA HYSPLIT across 3–6 Pune episodes.
-    Supports a shared `nc_file`, per-episode `ep["nc_file"]`, or dynamic fetching via
-    `src.fetch_atmosphere.get_atmosphere_for_spike()` when `nc_file` is None.
+    Run AeroSense + 9-member ensemble vs NOAA HYSPLIT across Pune episodes.
+    When `nc_file` is None and `fetch_regional_era5=True`, automatically downloads and caches
+    a regional 5x5 Open-Meteo ERA5 100 m wind grid covering each episode's full 24h path.
     """
     from src.trajectory import _load_atmosphere_grid, compute_trajectory_ensemble
 
@@ -615,12 +727,26 @@ def run_benchmark_suite(
     used_synthetic = False
 
     for ep in episodes:
+        tdump_file = tdump_folder / f"tdump_{ep['episode_id']}.txt"
+        hysplit_df = parse_hysplit_tdump(tdump_file) if tdump_file.exists() else None
+
         grid_src = ep.get("nc_file", nc_file)
         if grid_src is None:
-            peak_dt = pd.Timestamp(ep["timestamp"]).to_pydatetime()
-            if peak_dt.tzinfo is None:
-                peak_dt = peak_dt.replace(tzinfo=timezone.utc)
-            grid_src = _load_atmosphere_grid(peak_dt, hours_back, nc_timezone=nc_timezone)
+            if fetch_regional_era5 and hysplit_df is not None:
+                grid_src, downloaded = fetch_regional_era5_grid(
+                    hysplit_df,
+                    ep["episode_id"],
+                    ep["timestamp"],
+                    hours_back=hours_back,
+                    grid_dir=tdump_folder / "grids",
+                )
+                if downloaded:
+                    time.sleep(0.8)  # Polite pacing between Open-Meteo API calls
+            else:
+                peak_dt = pd.Timestamp(ep["timestamp"]).to_pydatetime()
+                if peak_dt.tzinfo is None:
+                    peak_dt = peak_dt.replace(tzinfo=timezone.utc)
+                grid_src = _load_atmosphere_grid(peak_dt, hours_back, nc_timezone=nc_timezone)
 
         ens = compute_trajectory_ensemble(
             grid_src,
@@ -630,10 +756,10 @@ def run_benchmark_suite(
         )
         model_wps = ens["central_trajectory"]
 
-        tdump_file = tdump_folder / f"tdump_{ep['episode_id']}.txt"
-        if not tdump_file.exists():
+        if hysplit_df is None:
             if generate_demo_tdumps_if_missing:
                 write_sample_tdump(tdump_file, model_wps)
+                hysplit_df = parse_hysplit_tdump(tdump_file)
                 used_synthetic = True
             else:
                 raise FileNotFoundError(
@@ -641,7 +767,6 @@ def run_benchmark_suite(
                     "Export it from NOAA READY HYSPLIT and place it in data/benchmarks/."
                 )
 
-        hysplit_df = parse_hysplit_tdump(tdump_file)
         metrics = evaluate_against_hysplit(model_wps, hysplit_df, ensemble_result=ens)
 
         episode_results.append(
@@ -710,18 +835,17 @@ def run_benchmark_suite(
 
 
 if __name__ == "__main__":
-    from src.trajectory import create_synthetic_era5_3d_nc
-
-    nc_path = create_synthetic_era5_3d_nc("data/test_era5_3d_pune.nc")
     report = run_benchmark_suite(
-        nc_path,
+        nc_file=None,
         tdump_dir="data/benchmarks",
         hours_back=24,
-        generate_demo_tdumps_if_missing=True,
+        nc_timezone="UTC",
+        fetch_regional_era5=True,
+        generate_demo_tdumps_if_missing=False,
         export_outputs=True,
     )
     hz = report["horizon_summary_km"]
-    print(f"[OK] HYSPLIT 24h Benchmark Complete ({report['episodes_evaluated']} Pune episodes):")
+    print(f"\n[OK] Real NOAA HYSPLIT 24h Benchmark Complete ({report['episodes_evaluated']} Pune episodes):")
     print(f"     t=-6h  Mean / Median : {hz['t_6h']['mean_km']} / {hz['t_6h']['median_km']} km")
     print(f"     t=-12h Mean / Median : {hz['t_12h']['mean_km']} / {hz['t_12h']['median_km']} km")
     print(f"     t=-24h Mean / Median : {hz['t_24h']['mean_km']} / {hz['t_24h']['median_km']} km")
