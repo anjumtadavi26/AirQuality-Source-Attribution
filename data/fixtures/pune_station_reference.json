@@ -1,0 +1,54 @@
+{
+  "metadata": {
+    "title": "Pune Monitoring Station Reference",
+    "purpose": "Coordinate verification for AeroSense",
+    "coordinate_source": "CPCB List of CAAQM Stations - All India",
+    "coordinate_unit": "decimal_degrees",
+    "note": "CPCB station codes are not OpenAQ location IDs. Hadapsar and Shivajinagar OpenAQ locations have been identified. Karve Road has conflicting published coordinates and requires confirmation.",
+    "verification_date": "2026-12-27",
+    "verification_sources": {
+      "CPCB": "https://app.cpcbccr.com/ccr_docs/caaqms_list_All_India.pdf",
+      "OpenAQ Hadapsar": "https://explore.openaq.org/locations/60658",
+      "OpenAQ Shivajinagar": "https://explore.openaq.org/locations/11613"
+    }
+  },
+  "stations": [
+    {
+      "name": "Alandi, Pune - IITM",
+      "latitude": 18.6751,
+      "longitude": 73.8927,
+      "cpcb_station_code": "5405",
+      "openaq_location_id": null,
+      "verification_status": "CPCB coordinates recorded"
+    },
+    {
+      "name": "Hadapsar, Pune - IITM",
+      "latitude": 18.5018,
+      "longitude": 73.9275,
+      "cpcb_station_code": "5407",
+      "openaq_location_id": "60658",
+      "verification_status": "CPCB coordinates and OpenAQ location identified"
+    },
+    {
+      "name": "Revenue Colony-Shivajinagar, Pune - IITM",
+      "latitude": 18.5301,
+      "longitude": 73.8496,
+      "cpcb_station_code": "5409",
+      "openaq_location_id": "11613",
+      "verification_status": "CPCB coordinates and OpenAQ location identified"
+    },
+    {
+      "name": "Karve Road, Pune - MPCB",
+      "latitude": 18.5012,
+      "longitude": 73.8166,
+      "cpcb_station_code": "292",
+      "openaq_location_id": null,
+      "verification_status": "Coordinate conflict - confirmation required",
+      "alternate_published_coordinates": {
+        "latitude": 18.51256536,
+        "longitude": 73.83967945,
+        "source": "NGT affidavit"
+      }
+    }
+  ]
+}
