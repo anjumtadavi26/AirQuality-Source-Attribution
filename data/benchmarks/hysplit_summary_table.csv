@@ -1,0 +1,5 @@
+Episode,Station,Regime,Timestamp_UTC,Err_-6h_km,Err_-12h_km,Err_-24h_km,MAE_km,Median_km,RMSE_km,In_Corridor_pct,In_Hourly_Hull_pct
+ep01_shivajinagar,Shivajinagar,Winter ENE,2025-12-10T18:00:00+00:00,20.88,9.96,39.7,21.73,18.62,24.51,83.3,0.0
+ep02_bhosari,Bhosari MIDC,Pre-Monsoon WNW,2026-04-15T12:00:00+00:00,34.6,61.39,75.82,60.16,65.87,65.86,45.8,0.0
+ep03_lohegaon,Lohegaon,Monsoon SW,2026-07-20T12:00:00+00:00,43.26,91.38,193.86,97.14,96.28,114.42,58.3,0.0
+ep04_hadapsar,Hadapsar,Post-Monsoon Loop,2026-10-25T18:00:00+00:00,75.66,130.99,177.41,120.34,133.56,130.67,8.3,0.0

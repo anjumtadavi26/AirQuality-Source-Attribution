@@ -1,11 +1,12 @@
 """
 AeroSense — Localized Urban AQI Predictor (Phase 2)
-3D Lagrangian Back-Trajectory Engine, 9-Member Uncertainty Ensemble & GeoJSON Exporter
+3D Lagrangian Back-Trajectory Engine, 9-Member Uncertainty Ensemble & Pipeline Contract
 
 Supports:
-  - Phase 1 2D grids (time, lat, lon) with u100/v100
+  - Standardized team pipeline entrypoint: run_trajectory(spike, lookback_hours=24) -> TrajectoryResult
+  - Direct integration with src.schemas (SpikeEvent, TrajectoryResult) & src.fetch_atmosphere
+  - Phase 1 / Open-Meteo 2D grids (time, lat, lon) with u100/v100 (or u10/v10 fallback)
   - Phase 2 3D ERA5 pressure-level grids (time, pressure_level, lat, lon) with u, v, w (omega)
-  - Direct SpikeEvent ingestion (dict or object from src/air_quality.py)
   - 2nd-order Petterssen Predictor-Corrector with dynamic sub-stepping (default dt = 300 s)
   - 9-member ensemble (1 central + 4 spatial ±0.02° + 4 coherent wind ±10%) & Shapely convex hulls
   - RFC 7946 GeoJSON FeatureCollection export for Streamlit dashboard hand-off
@@ -15,7 +16,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,6 +30,13 @@ import xarray as xr
 from scipy.interpolate import RegularGridInterpolator
 from scipy.spatial.transform import Rotation
 from shapely.geometry import MultiPoint, mapping
+
+# Allow running directly via `python src/trajectory.py` as well as `python -m src.batch_runner`
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from src.schemas import SpikeEvent, TrajectoryResult
 
 # Physical constants
 R_EARTH_M = 6_371_000.0
@@ -41,44 +51,52 @@ ZERO_TOL = 1e-12
 
 
 @dataclass
-class SpikeEvent:
-    """Standardized spike record from src/air_quality.py (or dict adapter)."""
+class _NormalizedSpike:
+    """Internal normalized view accepting src.schemas.SpikeEvent or legacy dicts."""
 
     station: str
     lat: float
     lon: float
-    timestamp: str
+    timestamp: str | datetime
     pm25_ug_m3: float
     start_pressure_hpa: float = PUNE_SURFACE_HPA
 
-    @classmethod
-    def from_input(cls, event: Any) -> "SpikeEvent":
-        """Accept a SpikeEvent instance, dataclass/object, or dict from air_quality.py."""
-        if isinstance(event, cls):
-            return event
 
-        def _get(obj: Any, keys: tuple[str, ...], default: Any = None) -> Any:
-            for k in keys:
-                if isinstance(obj, dict) and k in obj and obj[k] is not None:
-                    return obj[k]
-                if hasattr(obj, k) and getattr(obj, k) is not None:
-                    return getattr(obj, k)
-            return default
+def _normalize_spike_input(event: Any) -> _NormalizedSpike:
+    """Adapt src.schemas.SpikeEvent, legacy objects, or plain dicts into internal fields."""
+    if isinstance(event, _NormalizedSpike):
+        return event
 
-        lat = _get(event, ("lat", "latitude"))
-        lon = _get(event, ("lon", "longitude"))
-        ts = _get(event, ("timestamp", "spike_hour", "time", "datetime"))
-        if lat is None or lon is None or ts is None:
-            raise ValueError("SpikeEvent must provide lat, lon, and timestamp.")
+    def _get(obj: Any, keys: tuple[str, ...], default: Any = None) -> Any:
+        for k in keys:
+            if isinstance(obj, dict) and k in obj and obj[k] is not None:
+                return obj[k]
+            if hasattr(obj, k) and getattr(obj, k) is not None:
+                return getattr(obj, k)
+        return default
 
-        return cls(
-            station=str(_get(event, ("station", "station_name", "location"), "Pune Station")),
-            lat=float(lat),
-            lon=float(lon),
-            timestamp=str(ts),
-            pm25_ug_m3=float(_get(event, ("pm25_ug_m3", "pm25", "value", "concentration"), 0.0)),
-            start_pressure_hpa=float(_get(event, ("start_pressure_hpa", "pressure_hpa"), PUNE_SURFACE_HPA)),
-        )
+    lat = _get(event, ("lat", "latitude"))
+    lon = _get(event, ("lon", "longitude"))
+    ts = _get(event, ("peak_time", "timestamp", "spike_hour", "time", "datetime"))
+    if lat is None or lon is None or ts is None:
+        raise ValueError("SpikeEvent must provide lat, lon, and peak_time (or timestamp).")
+
+    return _NormalizedSpike(
+        station=str(_get(event, ("station_name", "station", "location"), "Pune Station")),
+        lat=float(lat),
+        lon=float(lon),
+        timestamp=ts,
+        pm25_ug_m3=float(_get(event, ("spike_value", "pm25_ug_m3", "pm25", "value", "concentration"), 0.0)),
+        start_pressure_hpa=float(_get(event, ("start_pressure_hpa", "pressure_hpa"), PUNE_SURFACE_HPA)),
+    )
+
+
+def _to_utc_datetime(ts_val: str | pd.Timestamp | datetime) -> datetime:
+    """Return a standard Python timezone-aware UTC datetime."""
+    dt = pd.Timestamp(ts_val).to_pydatetime()
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def pressure_to_altitude_m(
@@ -111,17 +129,17 @@ def _standardize_dataset(ds: xr.Dataset) -> tuple[xr.Dataset, bool]:
         if src in ds.coords and dst not in ds.coords:
             rename_map[src] = dst
 
-    # Horizontal wind aliases -> u, v
-    for src in ("u_component_of_wind", "u_component_of_wind_100m", "u100", "U"):
+    # Horizontal wind aliases -> u, v (prefer 100m / pressure-level winds, fallback to 10m)
+    for src in ("u_component_of_wind", "u_component_of_wind_100m", "u100", "U", "u10"):
         if src in ds.data_vars and "u" not in ds.data_vars:
             rename_map[src] = "u"
             break
-    for src in ("v_component_of_wind", "v_component_of_wind_100m", "v100", "V"):
+    for src in ("v_component_of_wind", "v_component_of_wind_100m", "v100", "V", "v10"):
         if src in ds.data_vars and "v" not in ds.data_vars:
             rename_map[src] = "v"
             break
 
-    # Vertical velocity omega (Pa/s) -> w
+    # Optional vertical velocity omega (Pa/s) -> w
     for src in ("vertical_velocity", "omega", "W"):
         if src in ds.data_vars and "w" not in ds.data_vars:
             rename_map[src] = "w"
@@ -143,6 +161,12 @@ def _standardize_dataset(ds: xr.Dataset) -> tuple[xr.Dataset, bool]:
         if var not in ds.data_vars:
             raise KeyError(f"NetCDF missing required wind variable: {var} (or u100/v100)")
 
+    # Parse ISO string timestamps (e.g., from Open-Meteo fetch_atmosphere.py) into datetime64
+    t_idx = pd.to_datetime(ds["time"].values)
+    if t_idx.tz is not None:
+        t_idx = t_idx.tz_convert("UTC").tz_localize(None)
+    ds = ds.assign_coords(time=t_idx.to_numpy(dtype="datetime64[ns]"))
+
     is_3d = "level" in ds.coords and "level" in ds["u"].dims and len(ds["level"]) > 1
     sort_dims = ["time", "level", "lat", "lon"] if is_3d else ["time", "lat", "lon"]
     ds = ds.sortby(sort_dims)
@@ -156,12 +180,12 @@ def _standardize_dataset(ds: xr.Dataset) -> tuple[xr.Dataset, bool]:
 
 def _resolve_timestamp(
     ds: xr.Dataset,
-    spike_hour: int | str | pd.Timestamp | np.datetime64,
+    spike_hour: int | str | pd.Timestamp | datetime | np.datetime64,
     nc_timezone: str = "UTC",
 ) -> pd.Timestamp:
     """
-    Convert an integer index or timestamp string to a tz-naive pd.Timestamp aligned
-    with the NetCDF time axis (`nc_timezone`: typically 'UTC' for ERA5 or 'Asia/Kolkata' for IST).
+    Convert an integer index or timestamp into a tz-naive pd.Timestamp aligned
+    with the NetCDF time axis (`nc_timezone`: typically 'UTC' or 'Asia/Kolkata').
     """
     times = pd.to_datetime(ds["time"].values)
     if isinstance(spike_hour, (int, np.integer)):
@@ -183,8 +207,9 @@ def _validate_time_window(
     nc_timezone: str,
 ) -> None:
     """Verify the full [t_start - hours_back, t_start] window lies inside the NetCDF range."""
-    t_min = pd.Timestamp(ds["time"].min().values)
-    t_max = pd.Timestamp(ds["time"].max().values)
+    times = pd.to_datetime(ds["time"].values)
+    t_min = pd.Timestamp(times.min())
+    t_max = pd.Timestamp(times.max())
     t_earliest = t_start - pd.Timedelta(hours=hours_back)
 
     if t_start > t_max or t_earliest < t_min:
@@ -194,6 +219,13 @@ def _validate_time_window(
             f"Currently aligning timezone-aware inputs to nc_timezone={nc_timezone!r}; "
             "pass nc_timezone='Asia/Kolkata' if the NetCDF uses local IST timestamps."
         )
+
+
+def _open_grid_source(nc_file_or_ds: str | Path | xr.Dataset) -> tuple[xr.Dataset, bool]:
+    """Open a NetCDF path or accept an in-memory xarray.Dataset. Returns (ds, should_close)."""
+    if isinstance(nc_file_or_ds, xr.Dataset):
+        return nc_file_or_ds, False
+    return xr.open_dataset(nc_file_or_ds), True
 
 
 class WindFieldInterpolator:
@@ -385,7 +417,6 @@ def _integrate_single_member(
         raise ValueError(f"dt_sec ({dt_sec}) must evenly divide 3600 seconds.")
     substeps_per_hour = int(round(SECONDS_PER_HOUR / dt_sec))
 
-    # Clamp upper pressure (lower altitude floor) so parcels do not sink below local terrain
     if interp.is_3d:
         p_upper_limit = (
             min(interp.p_max, max(surface_pressure_hpa, start_pressure_hpa))
@@ -511,10 +542,10 @@ def _integrate_single_member(
 
 
 def compute_back_trajectory(
-    nc_file: str | Path,
+    nc_file: str | Path | xr.Dataset,
     start_lat: float | None = None,
     start_lon: float | None = None,
-    spike_hour: int | str | pd.Timestamp | np.datetime64 | None = None,
+    spike_hour: int | str | pd.Timestamp | datetime | np.datetime64 | None = None,
     hours_back: int = 6,
     *,
     spike_event: Any | None = None,
@@ -536,7 +567,7 @@ def compute_back_trajectory(
         raise ValueError("hours_back must be >= 1.")
 
     if spike_event is not None:
-        ev = SpikeEvent.from_input(spike_event)
+        ev = _normalize_spike_input(spike_event)
         start_lat, start_lon, spike_hour = ev.lat, ev.lon, ev.timestamp
         start_pressure_hpa = ev.start_pressure_hpa
     elif start_lat is None or start_lon is None or spike_hour is None:
@@ -545,7 +576,8 @@ def compute_back_trajectory(
     if dt_sec is None:
         dt_sec = (SECONDS_PER_HOUR / substeps_per_hour) if substeps_per_hour else DEFAULT_DT_SEC
 
-    with xr.open_dataset(nc_file) as raw_ds:
+    raw_ds, should_close = _open_grid_source(nc_file)
+    try:
         ds, is_3d = _standardize_dataset(raw_ds)
         t_start = _resolve_timestamp(ds, spike_hour, nc_timezone=nc_timezone)
         _validate_time_window(ds, t_start, hours_back, nc_timezone)
@@ -564,21 +596,25 @@ def compute_back_trajectory(
             geometry=geometry,
             out_of_bounds=out_of_bounds,
         )
+    finally:
+        if should_close:
+            raw_ds.close()
 
 
 def _points_to_polygon_geojson(
     lon_lat_points: list[tuple[float, float]],
     min_buffer_deg: float = 0.005,
 ) -> dict[str, Any]:
-    """Build a valid GeoJSON Polygon convex hull (or buffered polygon if collinear/point)."""
+    """Build a JSON-clean GeoJSON Polygon convex hull (or buffered polygon if collinear/point)."""
     geom = MultiPoint(lon_lat_points).convex_hull
     if geom.geom_type != "Polygon" or geom.area < 1e-10:
         geom = geom.buffer(min_buffer_deg, resolution=8)
-    return mapping(geom)
+    # Round-trip via JSON so nested coordinate sequences are pure Python lists
+    return json.loads(json.dumps(mapping(geom)))
 
 
 def compute_trajectory_ensemble(
-    nc_file: str | Path,
+    nc_file: str | Path | xr.Dataset,
     spike_event: Any,
     hours_back: int = 6,
     *,
@@ -601,7 +637,7 @@ def compute_trajectory_ensemble(
     if hours_back < 1:
         raise ValueError("hours_back must be >= 1.")
 
-    ev = SpikeEvent.from_input(spike_event)
+    ev = _normalize_spike_input(spike_event)
 
     member_specs = [
         {"id": "central", "type": "central", "dlat": 0.0, "dlon": 0.0, "noise": 0.0},
@@ -615,7 +651,8 @@ def compute_trajectory_ensemble(
         {"id": "wind_noise_4", "type": "wind_perturbation", "dlat": 0.0, "dlon": 0.0, "noise": wind_noise_frac},
     ]
 
-    with xr.open_dataset(nc_file) as raw_ds:
+    raw_ds, should_close = _open_grid_source(nc_file)
+    try:
         ds, is_3d = _standardize_dataset(raw_ds)
         t_start = _resolve_timestamp(ds, ev.timestamp, nc_timezone=nc_timezone)
         _validate_time_window(ds, t_start, hours_back, nc_timezone)
@@ -646,6 +683,9 @@ def compute_trajectory_ensemble(
                     "waypoints": wps,
                 }
             )
+    finally:
+        if should_close:
+            raw_ds.close()
 
     # Hourly convex hull polygons across all 9 members (GeoJSON uses [lon, lat])
     hourly_hulls: list[dict[str, Any]] = []
@@ -676,6 +716,145 @@ def compute_trajectory_ensemble(
     }
 
 
+def _find_cached_grid_for_window(
+    t_start_utc: datetime,
+    hours_back: int,
+    nc_timezone: str = "UTC",
+) -> Path | None:
+    """Scan local cache and data/pune_elite_grid.nc for an existing grid covering the window."""
+    candidates: list[Path] = []
+    cache_dir = Path("data/cache")
+    if cache_dir.exists():
+        candidates.extend(sorted(cache_dir.glob("*.nc"), reverse=True))
+    default_grid = Path("data/pune_elite_grid.nc")
+    if default_grid.exists():
+        candidates.append(default_grid)
+
+    for path in candidates:
+        try:
+            with xr.open_dataset(path) as raw_ds:
+                ds, _ = _standardize_dataset(raw_ds)
+                t_start = _resolve_timestamp(ds, t_start_utc, nc_timezone=nc_timezone)
+                _validate_time_window(ds, t_start, hours_back, nc_timezone)
+                return path
+        except Exception:
+            continue
+    return None
+
+
+def _load_atmosphere_grid(
+    peak_utc: datetime,
+    lookback_hours: int,
+    *,
+    offline: bool = False,
+    nc_timezone: str = "UTC",
+) -> str | Path | xr.Dataset:
+    """
+    Task 2.1d: Load atmospheric grid via src.fetch_atmosphere.get_atmosphere_for_spike()
+    (when available), falling back cleanly to existing cached NetCDF grids.
+    """
+    fetch_err: Exception | None = None
+    try:
+        from src import fetch_atmosphere
+
+        fetch_fn = getattr(fetch_atmosphere, "get_atmosphere_for_spike", None)
+        if callable(fetch_fn):
+            # Pad by +1h if peak_utc is sub-hourly (e.g., 23:30 UTC) so hourly APIs bracket it
+            needs_pad = peak_utc.minute > 0 or peak_utc.second > 0
+            fetch_end = peak_utc + timedelta(hours=1) if needs_pad else peak_utc
+            fetch_lb = lookback_hours + (2 if needs_pad else 0)
+            res = fetch_fn(spike_time=fetch_end, lookback_hours=fetch_lb, offline=offline)
+            if isinstance(res, dict):
+                if isinstance(res.get("dataset"), xr.Dataset):
+                    return res["dataset"]
+                if res.get("nc_path"):
+                    return Path(res["nc_path"])
+            elif isinstance(res, (str, Path, xr.Dataset)):
+                return res
+    except Exception as exc:
+        fetch_err = exc
+
+    cached = _find_cached_grid_for_window(peak_utc, lookback_hours, nc_timezone=nc_timezone)
+    if cached is not None:
+        return cached
+
+    detail = f" (get_atmosphere_for_spike error: {fetch_err})" if fetch_err else ""
+    raise FileNotFoundError(
+        f"No atmospheric NetCDF grid available covering [{peak_utc - timedelta(hours=lookback_hours)}, "
+        f"{peak_utc}]. Ensure src.fetch_atmosphere.get_atmosphere_for_spike() is available or pass "
+        f"nc_file explicitly{detail}."
+    )
+
+
+def run_trajectory(
+    spike: SpikeEvent,
+    lookback_hours: int = 24,
+    *,
+    nc_file: str | Path | xr.Dataset | None = None,
+    offline: bool = False,
+    dt_sec: float = DEFAULT_DT_SEC,
+    nc_timezone: str = "UTC",
+    seed: int = 42,
+) -> TrajectoryResult:
+    """
+    Task 2.1 Interface Contract for src/batch_runner.py & GeofenceEngine.score_trajectory().
+
+    Parameters
+    ----------
+    spike : src.schemas.SpikeEvent
+        Detected pollution spike event from src/openaq_fetch.py (or compatible dict).
+    lookback_hours : int, default 24
+        Number of hours to integrate backward from spike.peak_time.
+    nc_file : str | Path | xr.Dataset, optional
+        Explicit atmospheric grid; if None, loads via fetch_atmosphere.get_atmosphere_for_spike()
+        or an existing cached NetCDF grid.
+
+    Returns
+    -------
+    src.schemas.TrajectoryResult
+        - times: timezone-aware UTC datetimes ordered backward from receptor spike time
+        - points: (lat, lon, pressure_hPa) tuples matching times
+        - ensemble_paths: 9 member paths, each a list of (lat, lon) tuples
+        - ensemble_bounds: GeoJSON Polygon dict for the ensemble transport corridor hull
+    """
+    ev = _normalize_spike_input(spike)
+    peak_utc = _to_utc_datetime(ev.timestamp)
+
+    grid_source = (
+        nc_file
+        if nc_file is not None
+        else _load_atmosphere_grid(peak_utc, lookback_hours, offline=offline, nc_timezone=nc_timezone)
+    )
+
+    ens = compute_trajectory_ensemble(
+        grid_source,
+        spike,
+        hours_back=lookback_hours,
+        dt_sec=dt_sec,
+        nc_timezone=nc_timezone,
+        seed=seed,
+    )
+
+    central = ens["central_trajectory"]
+    times = [_to_utc_datetime(w["timestamp"]) for w in central]
+    points = [
+        (float(w["lat"]), float(w["lon"]), float(w["pressure_hpa"]))
+        for w in central
+    ]
+    ensemble_paths = [
+        [(float(w["lat"]), float(w["lon"])) for w in member["waypoints"]]
+        for member in ens["members"]
+    ]
+    ensemble_bounds = ens.get("corridor_envelope")
+
+    return TrajectoryResult(
+        times=times,
+        points=points,
+        ensemble_paths=ensemble_paths,
+        ensemble_bounds=ensemble_bounds,
+    )
+
+
 def export_trajectory_geojson(
     ensemble_result: dict[str, Any],
     output_path: str | Path | None = None,
@@ -684,10 +863,11 @@ def export_trajectory_geojson(
     Package trajectories, pressure levels, altitudes, and ensemble spread polygons
     into a strict RFC 7946 GeoJSON FeatureCollection for Streamlit dashboard hand-off.
     """
-    ev: SpikeEvent = ensemble_result["spike_event"]
+    ev = _normalize_spike_input(ensemble_result["spike_event"])
+    ts_str = ev.timestamp.isoformat() if isinstance(ev.timestamp, datetime) else str(ev.timestamp)
     features: list[dict[str, Any]] = []
 
-    # 1. Receptor point (carries run metadata inside feature properties)
+    # 1. Receptor point
     features.append(
         {
             "type": "Feature",
@@ -697,7 +877,7 @@ def export_trajectory_geojson(
                 "is_3d": ensemble_result["is_3d"],
                 "dt_sec": ensemble_result["dt_sec"],
                 "station": ev.station,
-                "timestamp": ev.timestamp,
+                "timestamp": ts_str,
                 "pm25_ug_m3": ev.pm25_ug_m3,
                 "start_pressure_hpa": ev.start_pressure_hpa,
             },
@@ -801,7 +981,6 @@ def plot_back_trajectory(
 
     fig, ax = plt.subplots(figsize=(9, 7), dpi=150)
 
-    # Optional Phase 1 NetCDF domain box
     if grid_bounds is not None:
         lat_min, lat_max, lon_min, lon_max = grid_bounds
         rect = patches.Rectangle(
@@ -818,7 +997,6 @@ def plot_back_trajectory(
         )
         ax.add_patch(rect)
 
-    # Optional Phase 2 ensemble corridor and member paths
     if ensemble_result is not None:
         env = ensemble_result["corridor_envelope"]
         if env["type"] == "Polygon":
@@ -840,7 +1018,6 @@ def plot_back_trajectory(
             m_lats = [w["lat"] for w in m["waypoints"]]
             ax.plot(m_lons, m_lats, color="#60a5fa", linewidth=1.0, alpha=0.65, zorder=2)
 
-    # Optional Phase 1 comparison curve (e.g., Euler vs. Petterssen)
     if comparison_trajectory:
         c_lats = [w["lat"] for w in comparison_trajectory]
         c_lons = [w["lon"] for w in comparison_trajectory]
@@ -881,7 +1058,10 @@ def plot_back_trajectory(
         zorder=5,
     )
 
+    label_stride = max(1, len(trajectory) // 8)
     for idx, pt in enumerate(trajectory):
+        if idx != 0 and idx != len(trajectory) - 1 and idx % label_stride != 0:
+            continue
         if "pressure_hpa" in pt and "altitude_m" in pt:
             label = (
                 f"t={pt['hour_offset']}h | {pt['pressure_hpa']:.0f} hPa ({pt['altitude_m']:.0f} m MSL)\n"
@@ -918,13 +1098,13 @@ def plot_back_trajectory(
 
 
 def create_synthetic_era5_3d_nc(path: str | Path) -> Path:
-    """Build a synthetic 3D ERA5 NetCDF (1000, 925, 850, 700 hPa) for standalone verification."""
+    """Build a 36-hour synthetic 3D ERA5 NetCDF (1000, 925, 850, 700 hPa) for 6h–24h tests."""
     out = Path(path)
     os.makedirs(out.parent if str(out.parent) else ".", exist_ok=True)
-    times = pd.date_range("2026-12-07T06:00:00", periods=13, freq="1h")
+    times = pd.date_range("2026-12-06T06:00:00", periods=37, freq="1h")
     levels = np.array([1000.0, 925.0, 850.0, 700.0])  # Standard ERA5 pressure levels (hPa)
-    lats = np.linspace(17.0, 20.0, 7)
-    lons = np.linspace(72.5, 75.5, 7)
+    lats = np.linspace(16.0, 21.0, 11)
+    lons = np.linspace(71.5, 76.5, 11)
 
     shape = (len(times), len(levels), len(lats), len(lons))
     u = np.zeros(shape, dtype=np.float64)
@@ -932,12 +1112,13 @@ def create_synthetic_era5_3d_nc(path: str | Path) -> Path:
     w = np.zeros(shape, dtype=np.float64)  # omega = dp/dt in Pa/s
 
     for ti in range(len(times)):
-        angle = np.deg2rad(25.0 + 6.0 * ti)
+        angle = np.deg2rad(25.0 + 4.0 * ti)
         for pi, p_hpa in enumerate(levels):
             speed = 4.0 + (1000.0 - p_hpa) * 0.012
             u[ti, pi, :, :] = speed * np.cos(angle)
             v[ti, pi, :, :] = speed * np.sin(angle)
-            w[ti, pi, :, :] = -0.15 + 0.02 * ti
+            # Gentle subsidence (Pa/s) -> smooth upward backtracking within 950–850 hPa
+            w[ti, pi, :, :] = 0.06 + 0.04 * np.sin(2.0 * np.pi * ti / 24.0)
 
     ds = xr.Dataset(
         data_vars={
@@ -959,37 +1140,20 @@ def create_synthetic_era5_3d_nc(path: str | Path) -> Path:
 if __name__ == "__main__":
     nc_3d = create_synthetic_era5_3d_nc("data/test_era5_3d_pune.nc")
     sample_spike = SpikeEvent(
-        station="Shivajinagar, Pune",
+        station_id="pune-shivajinagar",
+        station_name="Shivajinagar, Pune",
+        pollutant="pm25",
+        peak_time=datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc),
+        baseline_value=62.0,
+        spike_value=186.4,
         lat=18.5204,
         lon=73.8567,
-        timestamp="2026-12-07T18:00:00",
-        pm25_ug_m3=186.4,
-        start_pressure_hpa=PUNE_SURFACE_HPA,
     )
-    ens = compute_trajectory_ensemble(nc_3d, sample_spike, hours_back=6, dt_sec=300.0)
-    geojson = export_trajectory_geojson(ens, output_path="data/trajectory_ensemble.geojson")
-    png_path = plot_back_trajectory(
-        ens["central_trajectory"],
-        output_path="data/trajectory_path.png",
-        station_name=sample_spike.station,
-        pm25_spike=sample_spike.pm25_ug_m3,
-        ensemble_result=ens,
-    )
-
-    # Confirm wind-perturbed members actually fan out around the central path
-    c_end = ens["central_trajectory"][-1]
-    wind_ends = [m["waypoints"][-1] for m in ens["members"] if m["perturbation_type"] == "wind_perturbation"]
-    max_wind_spread_deg = max(
-        float(np.hypot(w["lat"] - c_end["lat"], w["lon"] - c_end["lon"])) for w in wind_ends
-    )
-
+    res = run_trajectory(sample_spike, lookback_hours=24, nc_file=nc_3d)
     print(
-        f"[OK] 3D Ensemble: {len(ens['members'])} members, {len(geojson['features'])} GeoJSON features, "
-        f"max wind-member spread at t=-6h: {max_wind_spread_deg * 111.2:.1f} km"
+        f"[OK] run_trajectory(24h) -> TrajectoryResult: "
+        f"{len(res.times)} UTC timestamps, {len(res.points)} 3D points, "
+        f"{len(res.ensemble_paths)} ensemble paths, bounds={res.ensemble_bounds['type']}"
     )
-    for wp in ens["central_trajectory"]:
-        print(
-            f"  t={wp['hour_offset']:+2d}h | lat={wp['lat']:.4f}, lon={wp['lon']:.4f} | "
-            f"p={wp['pressure_hpa']:.1f} hPa ({wp['altitude_m']:.0f} m MSL) | step={wp['step_km']:.2f} km"
-        )
-    print(f"[OK] Saved GeoJSON -> data/trajectory_ensemble.geojson & Plot -> {png_path}")
+    print(f"     t=0h  : {res.times[0].isoformat()} -> {res.points[0]}")
+    print(f"     t=-24h: {res.times[-1].isoformat()} -> {res.points[-1]}")
