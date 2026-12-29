@@ -8,3 +8,4 @@ streamlit
 scipy
 shapely
 pytest
+PyYAML

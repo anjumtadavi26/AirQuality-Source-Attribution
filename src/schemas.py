@@ -1,14 +1,12 @@
-"""INTERFACE STUB of src/schemas.py (owned by Anjum).
-
-Anshul's modules only rely on the fields below. When Anjum's frozen schema lands,
-replace this file; keep field names or adjust the import sites in
-openaq_fetch.py / geofence.py / batch_runner.py.
-"""
+"""Shared data contracts across AeroSense modules."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import List, Optional, Tuple
+
+LatLon = Tuple[float, float]
+LatLonAlt = Tuple[float, float, float]
 
 
 @dataclass
@@ -35,10 +33,21 @@ class SpikeEvent:
 
 
 @dataclass
+class TrajectoryPoint:
+    timestamp: datetime
+    lat: float
+    lon: float
+    level_hpa: float = 925.0
+    u: Optional[float] = None
+    v: Optional[float] = None
+    w: Optional[float] = None
+
+
+@dataclass
 class TrajectoryResult:
-    times: List[datetime]                         # receptor time first, then going back
-    points: List[Tuple[float, float, float]]      # (lat, lon, pressure_hPa)
-    ensemble_paths: List[List[Tuple[float, float]]] = field(default_factory=list)  # [(lat, lon), ...]
+    times: List[datetime]
+    points: List[LatLonAlt]
+    ensemble_paths: List[List[LatLon]] = field(default_factory=list)
     ensemble_bounds: Optional[dict] = None
 
 
@@ -46,10 +55,10 @@ class TrajectoryResult:
 class AttributionScore:
     zone_name: str
     residence_minutes: float
-    proximity_km: float                  # min haversine distance to zone centroid
+    proximity_km: float
     chemical_confidence: Optional[float] = None
     proximity_euclid_km: Optional[float] = None
     ensemble_hit_fraction: Optional[float] = None
     entry_time: Optional[datetime] = None
     exit_time: Optional[datetime] = None
-    score: float = 0.0                   # geometric attribution score, 0..1
+    score: float = 0.0

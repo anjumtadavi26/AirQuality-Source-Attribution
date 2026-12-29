@@ -1,0 +1,13 @@
+thresholds:
+  industrial_so2_no2_min: 0.80
+  industrial_pm_ratio_min: 0.65
+  vehicular_so2_no2_max: 0.25
+  vehicular_co_no2_min: 8.0
+  biomass_co_min: 300.0
+  biomass_pm_ratio_min: 0.70
+
+weights:
+  industrial: 1.0
+  biomass: 0.65
+  vehicular: 0.20
+  default_unknown: 0.35
