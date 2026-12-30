@@ -1,75 +1,196 @@
-# Air Quality Source Attribution Pipeline
+AeroSense – Air Quality Source Attribution Pipeline
 
-**B.Tech CS-AI Capstone Project (Topic Review)**
-Tracing urban pollution spikes backward to industrial emission corridors across Pune.
+B.Tech CS-AI Capstone Project
 
-## Team
-| Roll | Name | Role |
-|------|------|------|
-| 135 | Ameya Ahuja | Trajectory Math (Lagrangian backward wind vector solver) |
-| 136 | Anant Chaturvedi (Group Leader) | Atmospheric Grid (3x3 ERA5 wind + CAMS tracer pipeline) |
-| 137 | Anjum Tadavi | Repository & Docs (GitHub architecture, technical presentation) |
-| 138 | Ankita Shinde | Prototype UI (interactive Streamlit dashboard) |
-| 139 | Anshul Jaiswal | Ground Sensors (OpenAQ Pune spike ingestion) |
+Tracing urban pollution spikes backward to industrial emission corridors across Pune, Maharashtra.
 
-## Problem
-Existing air quality monitors only show local AQI. They offer no directionality (where did the pollution come from?) and cannot tell industrial smoke from road dust.
+Team
 
-## Our Solution
-An inverse atmospheric modeling pipeline that traces city pollution spikes back to upwind industrial zones.
+Roll| Name| Responsibility
+135| Ameya Ahuja| Trajectory Modelling & Interactive Map Integration
+136| Anant Chaturvedi (Group Leader)| Atmospheric Grid & Streamlit Backend Integration
+137| Anjum Tadavi| GitHub Repository, Documentation & QA Coordination
+138| Ankita Shinde| MIDC Geofencing & Pune Case Studies
+139| Anshul Jaiswal| OpenAQ Ingestion & Batch Processing
 
-1. **Urban Sensor Trigger**: OpenAQ detects a local PM2.5 spike.
-2. **3D Trajectory Rewind**: ERA5 winds (10m + 100m) trace the air parcel backward.
-3. **Industrial Attribution**: CAMS SO2 tracers confirm industrial origin; paths are mapped to MIDC clusters.
+Problem Statement
 
-**Expected output:** an interactive map showing the back-trajectory of each spike and a ranked list of likely MIDC source clusters.
+Existing air quality monitoring stations report local pollution levels but provide limited information about the origin and movement of pollution. They cannot independently distinguish industrial emissions from other pollution sources.
 
-### What we improve
-- 100m wind modeling (tracks smokestack-altitude plumes)
-- Inversion trapping (accounts for boundary layer lids)
-- Chemical fingerprints (satellite SO2 tracers)
+Our Solution
 
-## Pipeline
-```
-ingest  ->  rewind  ->  attribute  ->  visualize
-(OpenAQ)   (ERA5)      (CAMS + MIDC)   (Streamlit/Flask)
-```
+AeroSense is an atmospheric back-trajectory and source-attribution pipeline that traces urban pollution spikes toward potential upwind industrial emission corridors.
 
-## Tech Stack
-Python, xarray, netCDF4, SciPy, Matplotlib, Streamlit, Flask, GitHub.
-Data: ECMWF ERA5, Copernicus CAMS, OpenAQ, MPCB and MIDC datasets, NASA POWER (validation).
+Key Workflow
 
-**Total hardware and API cost: Rs 0** (no physical sensors, 100% free open-access APIs and cloud hosting).
+1. Urban Sensor Trigger: OpenAQ detects local PM2.5 spikes.
+2. Atmospheric Data: ERA5 wind fields and CAMS atmospheric tracers provide environmental inputs.
+3. Back-Trajectory Modelling: Atmospheric movement is traced backward using wind data.
+4. Industrial Attribution: Trajectory corridors are compared with MIDC industrial geofences.
+5. Visualization: A Streamlit dashboard displays trajectory paths, industrial zones and ranked attribution results.
 
-## Progress
-**Phase 1 (done):** 3D atmospheric and satellite chemical pipeline for Pune: 3x3 ERA5 NetCDF grid, 10m + 100m wind vectors, inversion modeling (20-1200 m), live CAMS SO2 and NO2 feeds.
+Key Features
 
-**Phase 2 (next): Trajectory and Attribution**
-- 2D plume tracing (interpolate 100m winds across Pune)
-- Chemical weighting (score spikes using CAMS SO2 ratios)
-- MIDC geofencing (rank Chakan and Pimpri-Chinchwad overlap)
+- 3D atmospheric wind modelling using 10m and 100m wind vectors.
+- Backward trajectory modelling.
+- 9-member ensemble trajectory visualization.
+- GeoJSON trajectory corridor export.
+- MIDC industrial geofencing.
+- Chemical fingerprinting and plume classification.
+- Ranked industrial source-zone attribution.
+- Offline / Demo Mode for demonstrations and viva.
+- NOAA HYSPLIT benchmark validation.
 
-**Phase 3 (final): Live Web App and Validation**
-- Flask web portal (interactive map attribution app)
-- Real-time pipeline (fuse historical and forecast wind feeds)
-- Cross-validation with NASA POWER data
+Pipeline Architecture
 
-## Limitations and Mitigation
-ERA5 is a coarse grid and CAMS SO2 is model-based, so we report **ranked probabilities of MIDC clusters**, not an exact factory. Trajectories are cross-validated with NASA POWER.
+OpenAQ Sensor Data
+       |
+       v
+openaq_fetch.py
+       |
+       v
+fetch_atmosphere.py
+       |
+       v
+trajectory.py
+       |
+       v
+batch_runner.py
+       |
+       v
+fingerprinting.py
+       |
+       v
+geofence.py
+       |
+       v
+pipeline.py
+       |
+       v
+Streamlit Dashboard (app.py)
 
-## Four-Stage Pipeline Architecture
+Tech Stack
 
-1. openaq_fetch.py
-2. fetch_atmosphere.py
-3. trajectory.py
-4. app.py
+Programming: Python
 
-## Setup Instructions
+Dashboard: Streamlit
 
-Install dependencies:
+Visualization: Folium / PyDeck, GeoJSON
 
-pip install -r requirements.txt
+Scientific Computing: NumPy, SciPy, xarray, netCDF4, Matplotlib
 
-Run the application:
+Geospatial Processing: GeoPandas
+
+Data Sources: OpenAQ, ECMWF ERA5, Copernicus CAMS, MPCB and MIDC datasets.
+
+Validation: NOAA HYSPLIT benchmark datasets.
+
+Project Structure
+
+AirQuality-Source-Attribution/
+│
+├── app.py
+├── requirements.txt
+├── README.md
+│
+├── src/
+│   ├── _init_.py
+│   ├── schemas.py
+│   ├── openaq_fetch.py
+│   ├── fetch_atmosphere.py
+│   ├── trajectory.py
+│   ├── batch_runner.py
+│   ├── geofence.py
+│   ├── fingerprinting.py
+│   └── pipeline.py
+│
+├── data/
+│   ├── benchmarks/
+│   ├── fixtures/
+│   └── geofences/
+│
+├── docs/
+└── tests/
+
+Note: The project structure represents the planned integrated modules; verify the actual files on the main branch before finalizing.
+
+Setup Instructions
+
+1. Clone the repository
+
+git clone <repository-url>
+cd AirQuality-Source-Attribution
+
+2. Create a virtual environment
+
+python -m venv venv
+
+Activate on Windows:
+
+venv\Scripts\activate
+
+Activate on Linux/macOS:
+
+source venv/bin/activate
+
+3. Install dependencies
+
+python -m pip install -r requirements.txt
+
+4. Run the Streamlit Dashboard
 
 streamlit run app.py
+
+CLI Usage
+
+The batch-processing CLI is handled through the batch runner module. Confirm the available command-line arguments using the implemented "batch_runner.py" interface before running batch analysis.
+
+Dashboard Components
+
+The Streamlit dashboard is designed to provide:
+
+- Monitoring station selection.
+- Backward trajectory and 9-member ensemble hull.
+- MIDC industrial polygon map layers.
+- Ranked source-zone attribution table.
+- Chemical ratios and plume classification using "classify_plume()".
+- Offline / Demo Mode for offline demonstrations.
+
+Offline / Demo Mode
+
+The dashboard supports an offline demonstration workflow using cached or demonstration data.
+
+This allows the application to be presented during viva even when an internet connection is unavailable.
+
+Validation
+
+The trajectory model is benchmarked against NOAA HYSPLIT reference results.
+
+Available benchmark artifacts include:
+
+- "hysplit_comparison_hero.png"
+- "hysplit_comparison_grid.png"
+- "hysplit_summary_table.md"
+- "hysplit_summary_table.csv"
+- "hysplit_benchmark_summary.json"
+
+Limitations
+
+ERA5 atmospheric data has limited spatial resolution, while CAMS chemical tracer data is model-based. Therefore, AeroSense provides ranked potential industrial source zones rather than claiming an exact factory-level source.
+
+Project Status
+
+The project is being developed in multiple phases:
+
+- Phase 1: Atmospheric data ingestion and wind-field modelling.
+- Phase 2: Back-trajectory modelling, ensemble generation and industrial geofencing.
+- Phase 3: Chemical fingerprinting, source attribution and Streamlit dashboard integration.
+- Validation: NOAA HYSPLIT benchmarking and offline demonstration testing.
+
+Expected Outcome
+
+An interactive dashboard that helps analyze pollution spikes, visualize atmospheric movement and identify potential industrial source corridors around Pune.
+
+---
+
+AeroSense – Tracing Pollution Back to Its Potential Source.
