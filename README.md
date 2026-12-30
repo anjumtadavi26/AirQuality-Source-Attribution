@@ -94,7 +94,7 @@ AirQuality-Source-Attribution/
 ├── README.md
 │
 ├── src/
-│   ├── _init_.py
+│   ├── __init__.py
 │   ├── schemas.py
 │   ├── openaq_fetch.py
 │   ├── fetch_atmosphere.py
