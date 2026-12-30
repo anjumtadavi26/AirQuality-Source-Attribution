@@ -65,3 +65,73 @@ The system combines air-quality observations, atmospheric wind data, trajectory 
 ```bash
 git clone <repository-url>
 cd AirQuality-Source-Attribution
+```
+
+### 2. Create a Virtual Environment
+
+```bash
+python -m venv venv
+```
+
+**Activate on Windows:**
+
+```bash
+venv\Scripts\activate
+```
+
+**Activate on Linux/macOS:**
+
+```bash
+source venv/bin/activate
+```
+
+### 3. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+## Running the Dashboard
+
+Run the following command from the project root directory:
+
+```bash
+streamlit run app.py
+```
+
+## Batch Processing
+
+Batch processing is handled by the project's batch runner module.
+
+The exact command-line options and execution instructions will be documented after the batch runner interface is finalized and integrated.
+
+## Dashboard Components
+
+- Monitoring station locations
+- Backward trajectory and ensemble corridor
+- MIDC industrial-zone polygons
+- Ranked source-attribution results
+- Chemical fingerprinting ratios
+- Offline/Demo mode
+
+## Validation
+
+The project includes saved HYSPLIT benchmark comparison outputs for trajectory validation.
+
+Benchmark resources are maintained in:
+
+```text
+data/benchmarks/
+```
+
+These include comparison charts, summary tables and benchmark metadata.
+
+## Project Status
+
+The project is under active development.
+
+Current work focuses on integrating the data-ingestion pipeline, atmospheric processing, trajectory modelling, geofencing, source attribution and the Streamlit dashboard.
+
+## Disclaimer
+
+The identified industrial zones represent potential pollution source regions based on available observations and modelled atmospheric trajectories. They should not be interpreted as definitive proof of emissions from a particular facility.
